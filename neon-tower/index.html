@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>霓虹盖楼</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden; background: #07051a;
+    font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    touch-action: none; user-select: none; -webkit-user-select: none;
+  }
+  #wrap {
+    position: relative; margin: 0 auto; height: 100%;
+    aspect-ratio: 9 / 16; max-width: 100vw;
+  }
+  @media (max-aspect-ratio: 9/16) { #wrap { width: 100vw; height: auto; } }
+  canvas { display: block; width: 100%; height: 100%; }
+  /* 顶部 HUD */
+  #hud {
+    position: absolute; top: 0; left: 0; right: 0; pointer-events: none;
+    text-align: center; padding-top: 10px; z-index: 5;
+  }
+  #title {
+    font-size: 34px; font-weight: 900; letter-spacing: 6px; color: #eaf6ff;
+    text-shadow: 0 0 8px #00f0ff, 0 0 22px #00f0ff, 0 0 42px #7a2bff;
+  }
+  #stats {
+    margin-top: 6px; font-size: 19px; font-weight: 700; color: #ffe9a8;
+    text-shadow: 0 0 10px rgba(255, 190, 40, .8);
+  }
+  #stats b { color: #7dfcff; text-shadow: 0 0 10px #00f0ff; }
+  #combo {
+    margin-top: 2px; font-size: 16px; font-weight: 800; color: #ff7ae0; height: 20px;
+    text-shadow: 0 0 12px #ff2bd6;
+  }
+  /* 底部按钮 */
+  #dropBtn {
+    position: absolute; left: 50%; transform: translateX(-50%); bottom: 26px;
+    z-index: 6; border: 2px solid #00f0ff; color: #eafcff; cursor: pointer;
+    background: rgba(10, 20, 60, .55); border-radius: 999px;
+    font-size: 22px; font-weight: 900; letter-spacing: 4px; padding: 13px 46px;
+    box-shadow: 0 0 18px rgba(0, 240, 255, .55), inset 0 0 14px rgba(0, 240, 255, .25);
+  }
+  #dropBtn:active { background: rgba(0, 240, 255, .35); }
+  /* 覆盖层（开始 / 结束） */
+  .overlay {
+    position: absolute; inset: 0; z-index: 10; display: flex;
+    flex-direction: column; align-items: center; justify-content: center;
+    background: rgba(5, 3, 25, .55); text-align: center; padding: 0 30px;
+  }
+  .overlay h2 {
+    font-size: 40px; font-weight: 900; letter-spacing: 4px; color: #fff;
+    text-shadow: 0 0 10px #ff2bd6, 0 0 30px #ff2bd6; margin-bottom: 14px;
+  }
+  .overlay p { font-size: 17px; line-height: 1.75; color: #d9e6ff; }
+  .overlay .big { font-size: 24px; color: #ffe9a8; font-weight: 800; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game"></canvas>
+  <div id="hud">
+    <div id="title">霓虹盖楼</div>
+    <div id="stats">层数 <b id="layers">0</b> · 分数 <b id="score">0</b></div>
+    <div id="combo"></div>
+  </div>
+  <button id="dropBtn">放 下</button>
+
+  <div class="overlay" id="startScreen">
+    <h2>霓虹盖楼</h2>
+    <p>吊钩会左右摆动，<b>点屏</b>或点「放下」松开楼块。<br>
+       落块与下层重叠的部分保留，超出的会被切掉。<br>
+       <span class="big">规则：完全错开 = 游戏结束</span><br>
+       成功落块 +25 分；完美对齐 +50 分起，<br>连击不断，每多一段连击再 +10 分！</p>
+    <p style="margin-top:16px;color:#7dfcff;font-weight:800;">— 点 屏 开 始 —</p>
+  </div>
+
+  <div class="overlay hidden" id="overScreen">
+    <h2>楼塌啦！</h2>
+    <p class="big">共盖 <span id="finalLayers">0</span> 层 · 得分 <span id="finalScore">0</span></p>
+    <p id="bestLine" style="margin-top:6px;">最高纪录：0 层</p>
+    <p style="margin-top:16px;color:#7dfcff;font-weight:800;">— 点 屏 再 来 一 局 —</p>
+  </div>
+</div>
+
+<script>
+'use strict';
+/* ================= 霓虹盖楼 · 原创单文件版 =================
+   玩法：点屏放下吊着的楼块，重叠保留、超出切除，完全错开结束。
+   计分：成功 +25；完美对齐 +50 起，连击每段 +10。            */
+
+// ---------- 基础常量 ----------
+var W = 360, H = 640;              // 逻辑画布尺寸 9:16
+var BLOCK_H = 26;                  // 每层楼块高度
+var START_W = 190;                 // 第一块楼的宽度
+var GROUND_Y = H - 92;             // 地面（底座顶面）的逻辑 y
+var PERFECT_TOL = 5;               // 完美对齐容差（像素）
+var NEON = ['#00f0ff', '#ff2bd6', '#ffd23f', '#9b5cff']; // 霓虹色轮换：青/品红/金/紫
+
+var canvas = document.getElementById('game');
+var ctx = canvas.getContext('2d');
+var layersEl = document.getElementById('layers');
+var scoreEl = document.getElementById('score');
+var comboEl = document.getElementById('combo');
+var startScreen = document.getElementById('startScreen');
+var overScreen = document.getElementById('overScreen');
+
+// 画布按设备像素比放大，保证手机上清晰
+function fitCanvas() {
+  var dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+fitCanvas();
+
+// ---------- 背景星星（预生成，固定随机种子感） ----------
+var stars = [];
+for (var i = 0; i < 90; i++) {
+  stars.push({ x: Math.random() * W, y: Math.random() * H * 0.75, r: Math.random() * 1.4 + 0.3, p: Math.random() * Math.PI * 2 });
+}
+
+// ---------- 游戏状态 ----------
+var state;          // 'menu' | 'swing' | 'fall' | 'over'
+var stack;          // 已落定的楼块 {x, w, color}
+var mover;          // 正在摆动的楼块 {x, w, dir, speed}
+var falling;        // 正在下落的楼块 {x, w, y, color}
+var debris;         // 被切掉飞走的碎块 {x,y,w,color,vx,vy,rot,vr}
+var score, layers, combo, best;
+var camY, camTarget; // 相机纵向偏移（楼越高镜头越往上）
+var swingT;          // 摆动计时
+
+function resetGame() {
+  stack = [{ x: (W - START_W) / 2, w: START_W, color: NEON[0] }];
+  score = 0; layers = 0; combo = 0;
+  debris = []; falling = null;
+  camY = 0; camTarget = 0; swingT = 0;
+  spawnMover();
+  updateHud();
+}
+
+function spawnMover() {
+  var top = stack[stack.length - 1];
+  var color = NEON[stack.length % NEON.length];
+  // 摆速随层数小幅提升，下限保证可玩
+  var speed = 150 + Math.min(layers * 5, 90);
+  mover = { x: 6, w: top.w, dir: 1, speed: speed, color: color };
+}
+
+// 楼块顶面在世界坐标中的 y（世界 y 向下为正，底座顶面 = GROUND_Y）
+function stackTopY() { return GROUND_Y - stack.length * BLOCK_H; }
+function moverY() { return stackTopY() - 118; } // 吊块悬在塔顶上方固定距离（世界坐标）
+
+function updateHud() {
+  layersEl.textContent = layers;
+  scoreEl.textContent = score;
+  comboEl.textContent = combo > 1 ? ('完美连击 ×' + combo) : (combo === 1 ? '完美对齐！' : '');
+}
+
+// ---------- 核心动作：放下楼块 ----------
+function drop() {
+  if (state === 'menu') {           // 开始游戏
+    state = 'swing';
+    startScreen.classList.add('hidden');
+    return;
+  }
+  if (state === 'over') {           // 重新开始
+    resetGame();
+    overScreen.classList.add('hidden');
+    state = 'swing';
+    return;
+  }
+  if (state !== 'swing') return;
+  falling = { x: mover.x, w: mover.w, y: moverY(), color: mover.color, vy: 0 };
+  state = 'fall';
+}
+
+// 落块结算：算重叠、切边、判完美/结束
+function settle() {
+  var prev = stack[stack.length - 1];
+  var left = Math.max(falling.x, prev.x);
+  var right = Math.min(falling.x + falling.w, prev.x + prev.w);
+  var overlap = right - left;
+
+  if (overlap <= 0) {               // 完全错开 → 结束，整块掉下去
+    debris.push({ x: falling.x, y: falling.y, w: falling.w, color: falling.color, vx: 0, vy: 60, rot: 0, vr: 1.6 });
+    falling = null;
+    gameOver();
+    return;
+  }
+
+  var dx = falling.x - prev.x;
+  if (Math.abs(dx) <= PERFECT_TOL) {
+    // 完美对齐：吸附到下层位置，宽度不变，连击加分
+    combo++;
+    score += 50 + (combo - 1) * 10;
+    stack.push({ x: prev.x, w: prev.w, color: falling.color });
+  } else {
+    combo = 0;
+    score += 25;
+    // 被切掉的部分变成碎块飞出去
+    if (dx < 0) {
+      debris.push({ x: falling.x, y: falling.y, w: prev.x - falling.x, color: falling.color, vx: -55, vy: 20, rot: 0, vr: -2.4 });
+    } else {
+      debris.push({ x: prev.x + prev.w, y: falling.y, w: (falling.x + falling.w) - (prev.x + prev.w), color: falling.color, vx: 55, vy: 20, rot: 0, vr: 2.4 });
+    }
+    stack.push({ x: left, w: overlap, color: falling.color });
+  }
+  layers++;
+  falling = null;
+  // 镜头目标：让塔顶保持在画面中下部，给吊钩留出上方空间
+  camTarget = Math.max(0, stack.length * BLOCK_H - (H - 330));
+  spawnMover();
+  state = 'swing';
+  updateHud();
+}
+
+function gameOver() {
+  state = 'over';
+  best = Math.max(best || 0, layers);
+  try { localStorage.setItem('neonTowerBest', String(best)); } catch (e) {}
+  document.getElementById('finalLayers').textContent = layers;
+  document.getElementById('finalScore').textContent = score;
+  document.getElementById('bestLine').textContent = '最高纪录：' + best + ' 层';
+  overScreen.classList.remove('hidden');
+}
+
+// ---------- 主循环 ----------
+var lastTs = 0;
+function loop(ts) {
+  var dt = Math.min((ts - lastTs) / 1000 || 0, 0.05);
+  lastTs = ts;
+  update(dt, ts / 1000);
+  draw(ts / 1000);
+  requestAnimationFrame(loop);
+}
+
+function update(dt) {
+  // 相机平滑跟随
+  camY += (camTarget - camY) * Math.min(1, dt * 5);
+
+  if (state === 'swing' && mover) {
+    mover.x += mover.dir * mover.speed * dt;
+    if (mover.x <= 2) { mover.x = 2; mover.dir = 1; }
+    if (mover.x + mover.w >= W - 2) { mover.x = W - 2 - mover.w; mover.dir = -1; }
+  }
+  if (state === 'fall' && falling) {
+    falling.vy += 2600 * dt;                       // 重力（世界坐标）
+    falling.y += falling.vy * dt;
+    if (falling.y + BLOCK_H >= stackTopY()) {      // 底边到达塔顶 → 结算
+      falling.y = stackTopY() - BLOCK_H;
+      settle();
+    }
+  }
+  // 碎块飞散（世界坐标；屏幕位置 = y + camY）
+  for (var i = debris.length - 1; i >= 0; i--) {
+    var d = debris[i];
+    d.vy += 1500 * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.rot += d.vr * dt;
+    if (d.y + camY > H + 80) debris.splice(i, 1);
+  }
+}
+
+// ---------- 绘制 ----------
+function draw(t) {
+  // 夜空渐变
+  var g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#0a0630'); g.addColorStop(0.55, '#150b45'); g.addColorStop(1, '#1d0f52');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+  // 星星（轻微闪烁）
+  for (var i = 0; i < stars.length; i++) {
+    var s = stars[i];
+    ctx.globalAlpha = 0.45 + 0.35 * Math.sin(t * 1.6 + s.p);
+    ctx.fillStyle = '#cfe8ff';
+    ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // 月亮（右上角，带光晕）
+  ctx.save();
+  ctx.shadowColor = '#ffeeb0'; ctx.shadowBlur = 34;
+  ctx.fillStyle = '#ffedb5';
+  ctx.beginPath(); ctx.arc(W - 52, 108, 24, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = 'rgba(230,205,140,.5)';
+  ctx.beginPath(); ctx.arc(W - 60, 100, 5, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(W - 44, 116, 3.6, 0, Math.PI * 2); ctx.fill();
+
+  // 远山剪影（两层，随镜头轻微上移营造纵深）
+  drawRidge(0.25, '#120a38', 470);
+  drawRidge(0.45, '#0d0729', 520);
+
+  // 地面霓虹线
+  var gy = GROUND_Y + camY;
+  ctx.strokeStyle = '#00f0ff'; ctx.lineWidth = 2;
+  ctx.shadowColor = '#00f0ff'; ctx.shadowBlur = 12;
+  ctx.beginPath(); ctx.moveTo(0, gy + BLOCK_H); ctx.lineTo(W, gy + BLOCK_H); ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  // 已落定的楼层（从底座往上画）
+  for (var j = 0; j < stack.length; j++) {
+    var b = stack[j];
+    var y = GROUND_Y - (j + 1) * BLOCK_H + camY;
+    if (y > H + 30) continue;
+    drawBlock(b.x, y, b.w, b.color, false);
+  }
+
+  // 吊臂 + 钢索 + 摆动中的楼块
+  if ((state === 'swing' || state === 'menu') && mover) {
+    var my = moverY() + camY;
+    var craneY = Math.max(96, my - 110);
+    // 吊臂横梁
+    ctx.strokeStyle = '#3d4a7a'; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.moveTo(0, craneY); ctx.lineTo(W, craneY); ctx.stroke();
+    ctx.strokeStyle = '#57679e'; ctx.lineWidth = 2;
+    for (var k = 8; k < W; k += 26) {           // 桁架斜撑
+      ctx.beginPath(); ctx.moveTo(k, craneY); ctx.lineTo(k + 13, craneY - 12); ctx.stroke();
+    }
+    ctx.fillStyle = '#2a3560';
+    ctx.fillRect(0, craneY - 14, W, 4);
+    // 吊车小车 + 钢索
+    var cx = mover.x + mover.w / 2;
+    ctx.fillStyle = '#ffd23f';
+    ctx.fillRect(cx - 11, craneY - 4, 22, 10);
+    ctx.strokeStyle = '#aebadd'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(cx, craneY + 6); ctx.lineTo(cx, my); ctx.stroke();
+    // 吊钩
+    ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(cx, my - 2, 5, Math.PI * 0.15, Math.PI * 1.5); ctx.stroke();
+    drawBlock(mover.x, my, mover.w, mover.color, true);
+  }
+
+  // 下落中的楼块
+  if (falling) drawBlock(falling.x, falling.y + camY, falling.w, falling.color, true);
+
+  // 切掉的碎块
+  for (var m = 0; m < debris.length; m++) {
+    var d2 = debris[m];
+    ctx.save();
+    ctx.translate(d2.x + d2.w / 2, d2.y + camY + BLOCK_H / 2);
+    ctx.rotate(d2.rot);
+    ctx.globalAlpha = 0.9;
+    drawBlock(-d2.w / 2, -BLOCK_H / 2, d2.w, d2.color, false);
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+
+// 远山剪影：parallax 越小移动越慢
+function drawRidge(par, color, baseY) {
+  var y = baseY + camY * par;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(0, y);
+  ctx.lineTo(0, y - 42); ctx.lineTo(46, y - 78); ctx.lineTo(96, y - 30);
+  ctx.lineTo(150, y - 92); ctx.lineTo(205, y - 40); ctx.lineTo(258, y - 70);
+  ctx.lineTo(312, y - 26); ctx.lineTo(360, y - 58); ctx.lineTo(360, y);
+  ctx.closePath(); ctx.fill();
+}
+
+// 一块霓虹楼层：深色楼体 + 发光描边 + 窗格灯点
+function drawBlock(x, y, w, color, glow) {
+  if (w < 3) return;
+  ctx.save();
+  if (glow) { ctx.shadowColor = color; ctx.shadowBlur = 16; }
+  ctx.fillStyle = '#101736';
+  ctx.strokeStyle = color; ctx.lineWidth = 2.5;
+  roundRect(x, y, w, BLOCK_H, 4); ctx.fill(); ctx.stroke();
+  ctx.restore();
+  // 窗户灯点（按宽度等距，伪随机亮灭）
+  var n = Math.floor((w - 10) / 17);
+  ctx.fillStyle = color;
+  for (var i = 0; i < n; i++) {
+    var wx = x + 9 + i * 17;
+    if ((i * 37 + Math.floor(y)) % 4 === 0) ctx.globalAlpha = 0.25; else ctx.globalAlpha = 0.85;
+    ctx.fillRect(wx, y + 8, 7, 9);
+  }
+  ctx.globalAlpha = 1;
+  // 顶部霓虹灯带
+  ctx.fillStyle = color; ctx.globalAlpha = 0.9;
+  ctx.fillRect(x + 3, y + 2.5, Math.max(0, w - 6), 2.5);
+  ctx.globalAlpha = 1;
+}
+
+function roundRect(x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+// ---------- 输入：点屏 / 点按钮 / 空格 ----------
+function onTap(e) {
+  e.preventDefault();
+  drop();
+}
+document.getElementById('wrap').addEventListener('touchstart', onTap, { passive: false });
+document.getElementById('wrap').addEventListener('mousedown', onTap);
+document.getElementById('dropBtn').addEventListener('touchstart', function (e) { e.stopPropagation(); }, { passive: true });
+document.addEventListener('keydown', function (e) { if (e.code === 'Space') { e.preventDefault(); drop(); } });
+
+// ---------- 启动 ----------
+try { best = parseInt(localStorage.getItem('neonTowerBest') || '0', 10) || 0; } catch (e) { best = 0; }
+resetGame();
+state = 'menu';
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
