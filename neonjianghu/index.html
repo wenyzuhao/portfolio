@@ -1,0 +1,1259 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>NEON DRIFT — 霓虹江湖 · Cold City</title>
+<style>
+html,body{margin:0;height:100%;background:#05080f;overflow:hidden;font-family:Georgia,'Noto Serif CJK SC','Songti SC',serif;-webkit-tap-highlight-color:transparent}
+#wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 38%,#0e1830,#04060c 78%)}
+canvas{box-shadow:0 0 90px rgba(70,150,255,.28),0 0 40px rgba(255,60,80,.12);border:1px solid #2a3d63;box-sizing:border-box;width:min(100vw,177.78vh);width:min(100vw,177.78dvh);aspect-ratio:16/9;height:auto;touch-action:none}
+/* ---- touch controls: shown only on touch devices (body.touch) ---- */
+#touch{display:none}
+body.touch #touch{display:block}
+#joy{position:fixed;left:calc(18px + env(safe-area-inset-left));bottom:calc(24px + env(safe-area-inset-bottom));width:128px;height:128px;border-radius:50%;background:rgba(10,18,34,.38);border:1.5px solid rgba(95,216,255,.45);z-index:10;touch-action:none;user-select:none;-webkit-user-select:none}
+#joyKnob{position:absolute;left:50%;top:50%;width:56px;height:56px;border-radius:50%;background:rgba(95,216,255,.30);border:1.5px solid rgba(160,230,255,.8);transform:translate(-50%,-50%);pointer-events:none}
+.tbtn{position:fixed;z-index:10;border-radius:50%;background:rgba(10,18,34,.48);border:1.5px solid rgba(255,198,107,.55);color:#ffe9bb;font-family:Georgia,'Noto Serif CJK SC','Songti SC',serif;display:flex;align-items:center;justify-content:center;touch-action:none;user-select:none;-webkit-user-select:none}
+.tbtn.on{background:rgba(255,198,107,.42)}
+#btnAct{right:calc(20px + env(safe-area-inset-right));bottom:calc(26px + env(safe-area-inset-bottom));width:80px;height:80px;font-size:17px}
+#btnRun{right:calc(116px + env(safe-area-inset-right));bottom:calc(22px + env(safe-area-inset-bottom));width:62px;height:62px;font-size:14px;border-color:rgba(95,216,255,.55);color:#cfeeff}
+#btnMap{right:calc(28px + env(safe-area-inset-right));bottom:calc(120px + env(safe-area-inset-bottom));width:62px;height:62px;font-size:14px;border-color:rgba(79,232,192,.55);color:#d2ffee}
+</style></head><body><div id="wrap"><canvas id="c" width="1280" height="720"></canvas></div>
+<div id="touch"><div id="joy"><div id="joyKnob"></div></div><div class="tbtn" id="btnAct">互动</div><div class="tbtn" id="btnRun">疾跑</div><div class="tbtn" id="btnMap">地图</div></div>
+<script>
+'use strict';
+/* NEON DRIFT — 霓虹江湖 (Cold City)
+   A guochao-cyberpunk open-world night walk: rain-slick cold-blue streets,
+   Chinese-red neon calligraphy signs, lantern strings, tiled eaves with LED
+   trim, a paifang gate, hologram dragon, temple-fair stalls, sky lanterns.
+   STORY — "The Keeper’s Letter" 龙灯夜话: a three-act branching main quest
+   (seven quests in one readable state machine, see the STORY section):
+   a vanished lantern-keeper, twelve memory shards that assemble into his
+   letter, a mid-story revelation, a lantern riddle (light the five wish
+   lanterns in the poem’s order — one mistake and all go dark), timed
+   lantern deliveries for the courier Rin, and a finale CHOICE with two
+   endings (the true ending requires all 12 shards + the riddle solved).
+   NPCs speak different lines in each act. World: eight districts, seven
+   NPCs, eight landmarks, rain-splash ripples, river mist, traffic,
+   minimap + full map, original WebAudio ambience.
+   WASD/arrows move · SHIFT run · E talk/inspect · M map.
+   Touch devices: left virtual joystick moves (analog, diagonals ok),
+   right-side buttons = interact / hold-to-run / map. No external assets. */
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+const W=1280,H=720,WORLD={w:3400,h:2600};
+const SERIF="Georgia,'Noto Serif CJK SC','Songti SC','STSong',serif";
+let seed=20261224;const rnd=()=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff};
+const rr=(a,b)=>a+rnd()*(b-a),ri=(a,b)=>Math.floor(rr(a,b+1)),pick=a=>a[Math.floor(rnd()*a.length)];
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const RED='#ff4658',CYAN='#5fd8ff',PINK='#ff7fb0',GOLD='#ffc46b',JADE='#4fe8c0',VIOLET='#9d8cff';
+// ---------- world gen ----------
+const roads=[];for(let x=300;x<WORLD.w;x+=520)roads.push({x:x-55,y:0,w:110,h:WORLD.h,v:1});
+for(let y=320;y<WORLD.h;y+=520)roads.push({x:0,y:y-55,w:WORLD.w,h:110,v:0});
+const onRoad=(x,y,m=70)=>roads.some(r=>x>r.x-m&&x<r.x+r.w+m&&y>r.y-m&&y<r.y+r.h+m);
+const districts=[
+ {name:'OLD HARBOR',zh:'老港',x:0,y:0,w:1150,h:950,c:'#0c1524'},
+ {name:'NEON MARKET',zh:'霓虹市集',x:1150,y:0,w:1150,h:950,c:'#101226'},
+ {name:'UNIVERSITY HILL',zh:'书院山',x:2300,y:0,w:1100,h:950,c:'#0b1920'},
+ {name:'RIVERSIDE',zh:'河滨',x:0,y:950,w:1150,h:850,c:'#0a1722'},
+ {name:'MIDTOWN',zh:'中城',x:1150,y:950,w:1150,h:850,c:'#0d1322'},
+ {name:'STATION DISTRICT',zh:'车站区',x:2300,y:950,w:1100,h:850,c:'#111122'},
+ {name:'SOUTH DOCKS',zh:'南码头',x:0,y:1800,w:1700,h:800,c:'#0b1420'},
+ {name:'GARDEN HEIGHTS',zh:'花园高地',x:1700,y:1800,w:1700,h:800,c:'#0b1b19'}];
+const zhSigns=['茶馆','面馆','酒楼','书店','药铺','当铺','客栈','戏院','棋社','花店','银楼','布庄','糕点','汤泉','夜市','江湖','听雨','望月','归云','长安','临渊','拾光','半盏','无眠','听雪','煮茶','看山','渡口','旧梦','新桥'];
+const enSigns=['BAR','HOTEL','RAMEN','24H','CINEMA','BOOKS','CAFE','JAZZ','TEA','CLUB','MART','VINYL'];
+const neon=[CYAN,RED,PINK,JADE,GOLD,VIOLET,'#7fb0ff'];
+const gate={x:1700,y:430}; // paifang gate, heart of the market
+const plaza={x:1430,y:330,w:540,h:330}; // keep clear for gate + stalls
+const inPlaza=(x,y,m=0)=>x>plaza.x-m&&x<plaza.x+plaza.w+m&&y>plaza.y-m&&y<plaza.y+plaza.h+m;
+const buildings=[];
+for(let i=0;i<300;i++){const w=rr(96,220),h=rr(84,196),x=rr(40,WORLD.w-w-40),y=rr(40,WORLD.h-h-40);
+ if(onRoad(x+w/2,y+h/2,Math.max(w,h)/2-8))continue;
+ if(inPlaza(x+w/2,y+h/2,Math.max(w,h)/2))continue;
+ const wins=[];const cols=Math.floor(w/26),rows=Math.floor(h/26);
+ for(let cx=0;cx<cols;cx++)for(let cy=0;cy<rows;cy++)if(rnd()<.4)wins.push([cx,cy,rnd()]);
+ const zh=rnd()<.62;
+ buildings.push({x,y,w,h,c:pick(['#141f36','#18263f','#121c30','#1a2944','#162136']),
+  roof:pick(['#1d3049','#21364f','#1a2c44','#243a52']),wins,cols,rows,
+  sign:rnd()<.42?(zh?pick(zhSigns):pick(enSigns)):null,zh,vert:zh&&rnd()<.55,
+  neon:pick(neon),hgt:rr(8,30),led:pick([CYAN,RED,JADE,GOLD,PINK]),ph:rnd()*6.28});}
+// temple-fair stalls around the plaza
+const stalls=[];
+for(let i=0;i<10;i++){const side=i%2?1:-1,row=Math.floor(i/2);
+ stalls.push({x:gate.x+side*rr(205,255),y:392+row*60,w:86,h:34,c:pick([RED,CYAN,GOLD,JADE,PINK,VIOLET]),
+  label:pick(['糖葫芦','烤串','花灯','茶','面','糕','酒','书','扇','灯谜','糖人','香囊','面具','风筝']),ph:rnd()*6.28});}
+const trees=[];for(let i=0;i<340;i++){const x=rr(30,WORLD.w-30),y=rr(30,WORLD.h-30);
+ if(!onRoad(x,y,26)&&!inPlaza(x,y,10))trees.push({x,y,r:rr(13,30),ph:rnd()*6.28,blossom:rnd()<.3});}
+const lamps=[];for(const r of roads){const n=Math.floor((r.v?WORLD.h:WORLD.w)/240);
+ for(let i=0;i<n;i++)lamps.push(r.v?{x:r.x+8,y:i*240+90}:{x:i*240+90,y:r.y+8});}
+// lantern strings strung across streets (market + midtown densest)
+const strings=[];
+for(const r of roads){const n=Math.floor((r.v?WORLD.h:WORLD.w)/300);
+ for(let i=0;i<n;i++){const cx=r.v?r.x+r.w/2:i*300+150,cy=r.v?i*300+150:r.y+r.h/2;
+  const market=cx>1150&&cx<2300&&cy<950,mid=cx>1150&&cx<2300&&cy>=950&&cy<1800;
+  if(!market&&!mid&&rnd()<.72)continue;
+  strings.push({x:cx,y:cy,v:r.v,span:r.w+70,n:ri(5,7),red:rnd()<.72,ph:rnd()*6.28});}}
+// sky lanterns drifting over the city
+const sky=[];for(let i=0;i<26;i++)sky.push({x:rr(0,WORLD.w),y:rr(0,WORLD.h),s:rr(.6,1.25),ph:rnd()*6.28,sp:rr(4,11)});
+const puddles=[];for(let i=0;i<170;i++){const x=rr(30,WORLD.w-30),y=rr(30,WORLD.h-30);
+ puddles.push({x,y,rx:rr(26,86),ry:rr(7,18),c:pick(neon),ph:rnd()*6.28});}
+const landmarks=[
+ {name:'Lighthouse Point',zh:'灯塔',x:330,y:330,icon:'塔',desc:'The old lighthouse still turns, though no ships come. 灯还亮着，船却不来了。'},
+ {name:'Paifang Gate',zh:'唐人街牌坊',x:1700,y:430,icon:'坊',desc:'Neon calligraphy over wet stone. A thousand signs, one cold rain.'},
+ {name:'Clocktower',zh:'书院钟楼',x:2850,y:380,icon:'钟',desc:'The clock stopped at 11:47, years ago. 钟停在十一点四十七。'},
+ {name:'Riverside Pier',zh:'河滨码头',x:560,y:1380,icon:'渡',desc:'Black water, silver reflections, one ferryman humming.'},
+ {name:'Midtown Cinema',zh:'中城戏院',x:1700,y:1400,icon:'戏',desc:'Tonight: a film nobody remembers filming. 今夜放映，无人记得拍过。'},
+ {name:'Central Station',zh:'中央车站',x:2850,y:1400,icon:'站',desc:'Trains leave. Nobody arrives. 车开走了，人却没来。'},
+ {name:'South Docks Crane',zh:'南码头吊机',x:820,y:2200,icon:'港',desc:'Rust, salt, and sleeping gulls.'},
+ {name:'Hilltop Temple',zh:'山顶庙',x:2600,y:2220,icon:'庙',desc:'Someone still leaves flowers here. 有人仍来献花。'}];
+const shardSpots=[[520,760],[1420,240],[2180,700],[3050,820],[240,1180],[1080,1620],[1980,1120],[2620,1680],[640,1980],[1520,2320],[2280,1980],[3160,2380]];
+const shards=shardSpots.map(([x,y],i)=>({x,y,got:false,ph:i}));
+// wish lanterns 许愿灯: a side pilgrimage — light all five ground lanterns
+const wishDefs=[ // 许愿灯 wish lanterns: each carries a place-name — the riddle speaks in place-names
+ {x:560,y:1240,zh:'渡口',name:'Riverside Pier'},{x:1700,y:760,zh:'牌坊',name:'Paifang Market'},
+ {x:2620,y:2140,zh:'山庙',name:'Hilltop Temple'},{x:880,y:2140,zh:'南港',name:'South Docks'},
+ {x:2980,y:1180,zh:'车站',name:'Central Station'}];
+const wishes=wishDefs.map((d,i)=>({...d,lit:false,ph:i*1.7}));
+const npcDefs=[
+ {name:'Mio 澪',style:'mio',role:'street photographer',x:1620,y:600,c:'#ff9ec4',hat:'cap',lines:['I shoot the city when it rains. It looks honest then. 雨里的城市最诚实。','Your face has a story. Mind if I keep it?','The shards? People drop memories here. I collect light instead.'],
+  stages:{mid:['沈砚的碎片……你也在找他，对吗？The keeper\'s shards… so you are looking for him too.','I developed the film from that night. Only lanterns. No people. 那晚的胶片里只有灯，没有人。'],late:['龙灯睁眼的时候，我要在场。When the dragon opens its eyes, I will be there.','The city is starting to remember. 城开始记起来了。'],after:['看，龙的眼睛。那是我这辈子拍得最好的一张。Look at its eyes. Best photograph of my life.','He is not gone. He is the light now. 他没有消失，他成了光。']}},
+ {name:'Old Chen 陈伯',style:'chen',role:'noodle stand keeper',x:880,y:880,c:'#ffd27f',hat:'none',lines:['Cold night. Noodles fix most things. 天冷，吃碗面吧。','Thirty years on this corner. The city changed its coat, not its heart.','Follow the lanterns, kid. They never lie. 跟着灯笼走，不会错。']},
+ {name:'Sora 空',style:'sora',role:'busker',x:1760,y:1470,c:'#8fd8ff',hat:'none',lines:['♪ …sorry, this song only works at night. 这首歌只在夜里成立。','I play for the station. It listens better than people.','If you find a memory shard, hum to it. It hums back.']},
+ {name:'Dr. Lin 林博士',style:'lin',role:'university archivist',x:2760,y:560,c:'#b7a6ff',hat:'none',lines:['The clocktower archive holds every name this city forgot.','Knowledge is just nostalgia with footnotes. 学问不过是加了脚注的怀旧。'],
+  stages:{mid:['碎片的字迹……是沈砚的，错不了。This handwriting is Shen Yan\'s. I would know it anywhere.','他的档案抽屉空了十年。今晚，也许能补上。His drawer in the archive has been empty for ten years. Tonight, perhaps, it fills.'],late:['五盏灯的顺序，就在他的信里。读信的人，才配点灯。The order of the five lamps is in his letter. Only its reader may light them.','龙灯醒来只能亮一夜。把那一夜，用在值得的地方。A woken dragon shines for one night. Spend that night well.'],after:['档案补上了最后一页：守灯人，归位。The archive has its final page now: the Keeper, restored.','钟今晚走了。十年来第一次。The clock moved tonight. First time in ten years.']}},
+ {name:'Rin 凛',style:'rin',role:'courier',x:2920,y:1520,c:'#7fffc9',hat:'cap',lines:['Package for the docks, package for the temple. I never ask.','Fastest route? Through the market, under the lanterns.','You walk like you are looking for something. Everyone here is.'],
+  stages:{mid:['听说你在找守灯人？我十年前给他送过灯油。You are looking for the keeper? I delivered his lamp oil, ten years ago.','急活我这儿常年有：把灯送到地方，要快。There is always an urgent lantern to deliver, if you are fast.'],late:['龙灯要是醒了，全城的路都得给它让道。If the dragon wakes, every road in the city makes way.','末班车？我每晚都给它送件。它从不签收。The last train? I deliver to it nightly. It never signs.'],after:['昨晚龙睁眼了，我的包裹全准时了。巧合？我才不信。The dragon opened its eyes last night and every parcel arrived on time. Coincidence? Never.']}},
+ {name:'Grandma Yue 月婆婆',style:'yue',role:'flower seller',x:2520,y:2140,c:'#ffb0a0',hat:'bun',lines:['Flowers for the temple, dear? The dead appreciate manners. 献束花吧。','My husband built that crane. I still wave at it.','Cold hands, warm heart. Take this one, on me.'],
+  stages:{mid:['阿棠那孩子，点灯的手势跟她娘一模一样。A-Tang lights lanterns exactly like her mother did.','Ten years of flowers. The temple keeps them all. 十年的花，庙里都收着。'],late:['去吧。末班车的广播，今晚该换一句词了。Go. Tonight the last train’s announcement should change.','他若借龙灯说话，替我告诉他：花，从没断过。If he speaks through the dragon, tell him: the flowers never stopped.'],after:['他回来了，以灯的方式。那就够了。He came back, as light. That is enough.','My daughter would have loved this rain. 我女儿一定喜欢今晚的雨。']}},
+ {name:'A-Tang 阿棠',style:'rin',role:'lantern maker',x:1908,y:618,c:'#ffd98a',hat:'bun',lines:['I made every wish lantern in this city. Five still wait to be lit. 我做的许愿灯，还有五盏没点亮。','Walk up to a dark lantern and it will remember your wish. 走近暗着的灯，它就记下你的愿。','Light all five, and the rain itself will applaud. 五盏全亮，连雨都会鼓掌。'],
+  stages:{mid:['我娘留下一首灯谜，我背了十年，就等一个人来解。My mother left a lantern riddle. I have carried it ten years, waiting for someone to solve it.','These hands learned lanterns from my mother. 这双手，是我娘教的。'],late:['谜底你已经知道了。点灯的时候，替我喊一声娘。You know the answer now. When you light them, call her name for me.','五盏灯都记得她。点的时候，轻一点。All five lanterns remember her. Light them gently.'],after:['昨晚的龙灯，像我娘笑起来的眼睛。Last night the dragon\'s eyes looked like my mother smiling.','灯谜解开了。我心里那盏，也亮了。The riddle is solved. The lamp in my heart is lit too.']}}];
+const npcs=npcDefs.map(d=>({...d,hx:d.x,hy:d.y,tx:d.x,ty:d.y,t:rr(0,4),dir:1,ph:rnd()*6.28}));
+const cars=[];for(let i=0;i<26;i++){const v=rnd()<.5;const lane=pick(roads.filter(r=>r.v===(v?1:0)));
+ cars.push({v,lane,off:pick([-26,26]),pos:rr(0,v?WORLD.h:WORLD.w),sp:rr(90,190)*(rnd()<.5?1:-1),c:pick(['#c8d6ea','#8fb4d8','#e8b7c8','#a8c8b8','#d8d2b8'])});}
+// ================= THE STORY 主线剧情 =================
+// 《龙灯夜话 · The Keeper’s Letter》
+// Ten years ago the lantern-keeper SHEN YAN 沈砚 vanished into the rain. He
+// had written himself into the hologram dragon above the paifang — the
+// city’s dream — sealing his memory in TWELVE SHARDS scattered across the
+// eight districts. The dragon sleeps; the city forgets. You, his old
+// apprentice, return on the last rainy night of the year to read his
+// letter, light the five wish lanterns IN THE RIDDLE'S ORDER, and stand at
+// Central Station when the last train comes in.
+//   ACT I   arrive → gather shards → the archivist’s REVELATION (the twist:
+//           Shen Yan is not dead — he IS the dragon lantern)
+//   ACT II  Grandma Yue\'s secret (the woman he waited for never came back)
+//           → A-Tang’s lantern riddle → the five-lamp order puzzle
+//   ACT III the last train: a CHOICE. Stay and keep the lamp (TRUE ending —
+//           requires all 12 shards + the riddle solved) or board the train
+//           (normal ending). Side work: Rin’s timed lantern deliveries.
+// The story lives in three tables: LETTER (what the shards say), SCENES
+// (scripted multi-line beats) and QUESTS (the state machine). Every quest
+// declares its type, its place in the causal chain, the keepsake it grants
+// and the scene it plays — cause and effect readable at a glance.
+const LETTER=[ // 十二片记忆 = 沈砚的信: one fragment per shard, read in order, they form one letter
+ '若你读到这封信，说明龙灯又暗了一年。If you are reading this, the dragon has slept another year.',
+ '我叫沈砚，是这座城最后一个守灯人。My name is Shen Yan, the last lantern-keeper of this city.',
+ '十年前的今夜，我把记忆拆成十二片，藏进了雨里。Ten years ago tonight, I tore my memory into twelve and hid it in the rain.',
+ '不是我想走。是龙灯病了——它的眼睛里，进了不属于这座城的黑暗。I did not leave. The dragon lantern fell ill: a darkness that is not ours got into its eyes.',
+ '全息龙不是装饰。它是这座城的梦；梦睡着了，城就忘了自己。The hologram dragon is no decoration. It is the city dreaming. While it sleeps, the city forgets itself.',
+ '我以记忆为芯，以守望为油，把自己写进了灯里。So I wrote myself into the lamp — memory for a wick, vigil for oil.',
+ '林博士知道一半真相。他不敢说的那一半是：龙灯醒来，只能亮一夜。Dr. Lin knows half the truth. The half he fears: a woken dragon shines for ONE night only.',
+ '五盏许愿灯是龙的五根手指。点亮的顺序，就藏在这封信的下一页。The five wish lanterns are the dragon\'s five fingers. The order to light them hides in the next page of this letter.',
+ '听好：渡口起，南港继，车站过半，庙里祈福，最后回到牌坊下。Listen: begin at the Pier, then the South Docks, the Station at the middle, pray at the Temple, and end beneath the Paifang.',
+ '阿棠点灯的手势，是她母亲教的。她母亲，是我等了一生的人。A-Tang lights lanterns the way her mother taught her. Her mother is the one I waited for all my life.',
+ '月婆婆等的船不会来了，我等的车也不会。但守望本身，就是答案。The boat Grandma Yue waits for will not come; neither will my train. But the waiting itself is the answer.',
+ '若你集齐这封信，请替我做完那个选择：留下，或者离开。灯会记得你的名字。——沈砚 When you have read it all, make the choice for me: stay, or go. The lamp will remember your name. — Shen Yan'];
+const story={wick:false,flower:false,ember:false,dragonAwake:false,ending:null}; // 信物 keepsakes + ending flags
+let puzzleMode=false,puzzleStep=0; // 灯谜 state: light the five lanterns in the letter’s order
+const WISH_ORDER=[0,3,4,2,1]; // 渡口 Pier → 南港 Docks → 车站 Station → 山庙 Temple → 牌坊 Paifang (indices into wishes[])
+const delivery={active:false,t:0,x:0,y:0,name:'',done:0}; // Rin’s timed lantern deliveries 限时送灯
+const DELIVERY_POINTS=[{x:330,y:330,name:'灯塔 Lighthouse Point'},{x:560,y:1380,name:'河滨码头 Riverside Pier'},{x:2600,y:2220,name:'山顶庙 Hilltop Temple'},{x:1700,y:1400,name:'中城戏院 Midtown Cinema'}];
+const SCENES={ // scripted story beats: arrays of {name, text}, played through the dialog queue
+ mio_first:[
+  {name:'Mio 澪 · street photographer',text:'等等——别动。你站在灯光里的样子，像十年前的一个人。Wait. The way you stand in this light — you look like someone from ten years ago.'},
+  {name:'Mio 澪 · street photographer',text:'守灯人沈砚失踪那晚，也是这样的雨。他把十二段记忆拆开，藏进了这座城。The keeper Shen Yan vanished on a night like this. He tore his memory into twelve shards and hid them across the city.'},
+  {name:'Mio 澪 · street photographer',text:'碎片在发光。先集齐六片，去书院山找林博士——他保管着守灯人的档案。The shards glow. Gather six, then find Dr. Lin on University Hill. He keeps the keeper\'s archive. (Follow the pink marker.)'}],
+ lin_reveal:[
+  {name:'Dr. Lin 林博士 · archivist',text:'六片……这字迹，果然是沈砚的。孩子，他没有死。Six shards… this handwriting is his. Child — Shen Yan is not dead.'},
+  {name:'Dr. Lin 林博士 · archivist',text:'他把自己写进了牌坊上的龙灯里。龙灯是这座城的梦；它睡了十年，城就忘了十年。He wrote himself into the dragon lantern above the paifang. The dragon is the city dreaming — it has slept ten years, and so has the city.'},
+  {name:'Dr. Lin 林博士 · archivist',text:'唤醒它，要按古老的顺序点亮五盏许愿灯。但龙灯醒来只能亮一夜——另一半真相，去问山顶庙的月婆婆。To wake it, light the five wish lanterns in the old order. But a woken dragon shines for one night only. For the other half of the truth, ask Grandma Yue at the Hilltop Temple.'},
+  {name:'Dr. Lin 林博士 · archivist',text:'（他把一截焦黑的灯芯放进你掌心）这是沈砚的灯芯。终局抉择时，你会用上它。(He presses a charred wick into your palm.) Shen Yan\'s wick. You will need it when the choice comes.)'}],
+ yue_secret:[
+  {name:'Grandma Yue 月婆婆 · flower seller',text:'这束花，是献给庙里的，还是献给十年前的那趟车的？Are these flowers for the temple — or for a train that left ten years ago?'},
+  {name:'Grandma Yue 月婆婆 · flower seller',text:'沈砚等的人，是我的女儿，阿棠的母亲。那年她乘末班车离开，说灯节就回。The one Shen Yan waited for was my daughter — A-Tang’s mother. She took the last train and promised to return by the lantern festival.'},
+  {name:'Grandma Yue 月婆婆 · flower seller',text:'车开了一夜，她没有下车。沈砚就守了一夜——守到把自己，守成了灯。The train rode all night and she never stepped off. He kept vigil one night — and kept it until he became the lamp.'},
+  {name:'Grandma Yue 月婆婆 · flower seller',text:'去吧。阿棠在市集做灯笼，她娘留下的灯谜，只有她会背。Go. A-Tang makes lanterns at the market. The riddle her mother left — only she still knows it by heart.'}],
+ tang_riddle:[
+  {name:'A-Tang 阿棠 · lantern maker',text:'林博士让你来的？……我娘的灯谜，我背了十年，就等一个人来解。Dr. Lin sent you? My mother\'s lantern riddle — I have carried it ten years, waiting for someone to solve it.'},
+  {name:'A-Tang 阿棠 · lantern maker',text:'听好：「渡口起，南港继，车站过半，庙里祈福，最后回到牌坊下。」五盏灯，按这个顺序点。错一盏，全部熄灭重来。Listen: Pier first, then South Docks, the Station in the middle, the Temple to pray, and last beneath the Paifang. Light them in that order — one mistake and they all go dark.'},
+  {name:'A-Tang 阿棠 · lantern maker',text:'你之前点的那些不算——我把灯都熄了。这一次，替我娘点。What you lit before does not count; I have put them all out. This time, light them for my mother.'}]};
+const quests=[ // THE QUEST STATE MACHINE: act, type, prerequisites in the chain, grants, scene
+ {id:'arrive',act:1,type:'talk',npc:'Mio 澪',scene:'mio_first',title:'A Cold Arrival 初到冷城',obj:'Talk to Mio at Neon Market',tx:1620,ty:600,reward:'Mio tells you of the keeper and the twelve shards.'},
+ {id:'shards1',act:1,type:'shards',need:6,title:'Twelve Lost Memories 拾忆',obj:'Collect memory shards — they are pages of a letter',reward:'The shards hum in your pocket. Six pages of a letter.'},
+ {id:'archivist',act:2,type:'talk',npc:'Dr. Lin 林博士',scene:'lin_reveal',grants:'wick',title:'The Archivist 档案员',obj:'Bring the shards to Dr. Lin',tx:2760,ty:560,reward:'信物获得：沈砚的灯芯 Keeper’s Wick. And a revelation.'},
+ {id:'yue',act:2,type:'talk',npc:'Grandma Yue 月婆婆',scene:'yue_secret',grants:'flower',title:"The Widow\'s Secret 婆婆的秘密",obj:'Ask Grandma Yue by the Hilltop Temple',tx:2520,ty:2140,reward:'信物获得：月婆婆的白菊 Yue\'s Chrysanthemum.'},
+ {id:'riddle',act:3,type:'talk',npc:'A-Tang 阿棠',scene:'tang_riddle',starts:'puzzle',title:'The Lantern Riddle 灯谜',obj:'Hear the riddle from A-Tang at the market',tx:1908,ty:618,reward:'The riddle is yours. Five lanterns wait in the dark.'},
+ {id:'fivelamps',act:3,type:'puzzle',title:'Five Lamps, One Order 五灯之谜',obj:'Light the five wish lanterns in the riddle’s order',reward:'五灯齐明 ✦ 龙珠火种 Ember of the Dragon Pearl.'},
+ {id:'lasttrain',act:3,type:'goto',finale:true,title:'Last Train Home 末班车',obj:'Go to Central Station for the last train',tx:2850,ty:1400,reward:'The choice.'}];
+let qi=0,shardsGot=0,found=0,wishGot=0,state='title',dialog=null,toast=null,toastT=0,mapOpen=false,time=0,rainOn=true;
+let endingKind=null,finaleArmed=true,wishCd=0; // finale re-arm + lantern-touch cooldown
+const player={x:1700,y:780,vx:0,vy:0,dir:1,walk:0,c:'#dfe9f8',face:'down',moving:false};
+const cam={x:player.x-W/2,y:player.y-H/2};
+const keys={};let mouse={x:0,y:0};
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;
+ if([' ','arrowup','arrowdown'].includes(e.key.toLowerCase()))e.preventDefault();
+ if(state==='title'&&(e.key==='Enter'||e.key===' ')){state='play';startAudio();showToast(HINT);}
+ else if(state==='ending'&&(e.key==='Enter'||e.key===' '))state='play';
+ else if(dialog&&dialog.choice&&['1','2'].includes(e.key))chooseOption(+e.key-1);
+ else if(e.key.toLowerCase()==='m'&&state==='play')mapOpen=!mapOpen;
+ else if(e.key.toLowerCase()==='e'&&state==='play')interact();
+ else if(e.key==='Escape'){mapOpen=false;if(dialog&&!dialog.choice)dialog=null;}});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+cv.addEventListener('mousemove',e=>{const r=cv.getBoundingClientRect();mouse.x=(e.clientX-r.left)*W/r.width;mouse.y=(e.clientY-r.top)*H/r.height;});
+cv.addEventListener('click',e=>{if(state==='title'){state='play';startAudio();showToast(HINT);}
+ else if(state==='ending')state='play';
+ else if(dialog){const r=cv.getBoundingClientRect();
+  const mx=(e.clientX-r.left)*W/r.width,my=(e.clientY-r.top)*H/r.height;
+  if(dialog.choice&&dialog.optRects){const oi=dialog.optRects.findIndex(o=>mx>=o.x&&mx<=o.x+o.w&&my>=o.y&&my<=o.y+o.h);
+   if(oi>=0){chooseOption(oi);return;}}
+  advanceDialog();}});
+// ---------- touch controls: virtual joystick + buttons (mobile) ----------
+const isTouch=('ontouchstart'in window)||navigator.maxTouchPoints>0||window.matchMedia('(pointer:coarse)').matches;
+if(isTouch)document.body.classList.add('touch');
+const HINT=isTouch?'摇杆移动 · 按住「疾跑」快跑 · 「互动」说话/点灯 · 「地图」看全城':'WASD move · SHIFT run · E talk · M map';
+const joy={x:0,y:0,active:false,id:null};let touchRun=false;
+function startGame(){if(state==='title'){state='play';startAudio();showToast(HINT);}}
+const joyEl=document.getElementById('joy'),knob=document.getElementById('joyKnob');
+function joySet(e){const r=joyEl.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;
+ let dx=(e.clientX-cx)/(r.width/2),dy=(e.clientY-cy)/(r.height/2);const m=Math.hypot(dx,dy);
+ if(m>1){dx/=m;dy/=m;} joy.x=dx;joy.y=dy;
+ knob.style.transform='translate(calc(-50% + '+(dx*36)+'px),calc(-50% + '+(dy*36)+'px))';}
+function joyReset(){joy.x=0;joy.y=0;joy.active=false;joy.id=null;knob.style.transform='translate(-50%,-50%)';}
+joyEl.addEventListener('pointerdown',e=>{e.preventDefault();joy.id=e.pointerId;joy.active=true;
+ try{joyEl.setPointerCapture(e.pointerId);}catch(err){} joySet(e);startGame();});
+joyEl.addEventListener('pointermove',e=>{if(joy.active&&e.pointerId===joy.id)joySet(e);});
+joyEl.addEventListener('pointerup',joyReset);joyEl.addEventListener('pointercancel',joyReset);
+function bindBtn(id,down,up){const el=document.getElementById(id);
+ el.addEventListener('pointerdown',e=>{e.preventDefault();el.classList.add('on');if(down)down();});
+ const end=()=>{el.classList.remove('on');if(up)up();};
+ el.addEventListener('pointerup',end);el.addEventListener('pointercancel',end);el.addEventListener('pointerleave',end);}
+bindBtn('btnAct',()=>{startGame();if(state==='play')interact();});
+bindBtn('btnRun',()=>{startGame();touchRun=true;},()=>{touchRun=false;});
+bindBtn('btnMap',()=>{startGame();if(state==='play')mapOpen=!mapOpen;});
+function showToast(s){toast=s;toastT=4.5;}
+// ---------- audio: rain + pentatonic synth ambience ----------
+let AC=null;function startAudio(){if(AC)return;try{AC=new(window.AudioContext||window.webkitAudioContext)();
+ const g=AC.createGain();g.gain.value=.045;g.connect(AC.destination);
+ [110,164.8,220,293.7,329.6].forEach((f,i)=>{const o=AC.createOscillator(),og=AC.createGain();o.type='sine';o.frequency.value=f;
+  og.gain.value=.22/(i+1);o.connect(og);og.connect(g);o.start();
+  const l=AC.createOscillator(),lg=AC.createGain();l.frequency.value=.06+i*.027;lg.gain.value=.07;l.connect(lg);lg.connect(og.gain);l.start();});
+ const nb=AC.createBuffer(1,AC.sampleRate*2,AC.sampleRate),d=nb.getChannelData(0);
+ for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*.4;
+ const ns=AC.createBufferSource();ns.buffer=nb;ns.loop=true;const nf=AC.createBiquadFilter();nf.type='lowpass';nf.frequency.value=850;
+ const ng=AC.createGain();ng.gain.value=.032;ns.connect(nf);nf.connect(ng);ng.connect(AC.destination);ns.start();}catch(e){}}
+function blip(f=880){if(!AC)return;const o=AC.createOscillator(),g=AC.createGain();o.type='triangle';o.frequency.value=f;
+ g.gain.setValueAtTime(.11,AC.currentTime);g.gain.exponentialRampToValueAtTime(.001,AC.currentTime+.4);
+ o.connect(g);g.connect(AC.destination);o.start();o.stop(AC.currentTime+.45);}
+// ---------- dialog engine: queues, choices, scripted scenes ----------
+function showDialog(name,text,extra){dialog={name,text,queue:[],choice:null,onClose:null,...(extra||{})};}
+function playScene(key,onDone){const sc=SCENES[key];if(!sc||!sc.length){if(onDone)onDone();return;}
+ dialog={name:sc[0].name,text:sc[0].text,queue:sc.slice(1),choice:null,onClose:onDone||null};blip(660);}
+function advanceDialog(){if(!dialog)return;
+ if(dialog.choice)return; // a choice is never skipped by E — it must be picked (keys 1/2 or click)
+ if(dialog.queue&&dialog.queue.length){const nx=dialog.queue.shift();dialog.name=nx.name;dialog.text=nx.text;blip(740);return;}
+ const cb=dialog.onClose;dialog=null;if(cb)cb();}
+function chooseOption(i){if(!dialog||!dialog.choice||!dialog.choice[i])return;
+ const act=dialog.choice[i].act;dialog=null;if(act)act();}
+function npcLine(n){ // every major NPC speaks differently per act — the story moves, so do they
+ const st=qi<=1?'early':qi<=4?'mid':qi<quests.length?'late':'after';
+ if(n.stages&&n.stages[st])return pick(n.stages[st]);return pick(n.lines);}
+function interact(){if(dialog){advanceDialog();return;}
+ for(const n of npcs)if(dist(player,n)<78){const q=quests[qi];
+  if(q&&q.type==='talk'&&q.npc===n.name){playScene(q.scene,()=>completeQuest());return;} // story beat: scene first, quest completes as it ends
+  if(n.name==='Rin 凛'&&qi>=3&&!delivery.active){ // side work unlocked in Act II: timed lantern deliveries
+   showDialog('Rin 凛 · courier','有个急活：替我把一盏灯笼送到指定地点，75 秒，送到有赏。干不干？Urgent job: carry a lantern to the marked place within 75 seconds. In?',{choice:[
+    {label:'接活 · 开始送灯 Start the delivery',act:()=>startDelivery()},
+    {label:'先聊聊 Just chat',act:()=>showDialog(n.name+' · '+n.role,npcLine(n))}]});blip(660);return;}
+  showDialog(n.name+' · '+n.role,npcLine(n));blip(660);return;}
+ for(const l of landmarks)if(dist(player,l)<95){showDialog(l.name+' '+l.zh,l.desc);blip(520);return;}}
+function completeQuest(){const q=quests[qi];if(!q)return;
+ if(q.grants)story[q.grants]=true; // keepsakes: the keeper's wick, Yue's chrysanthemum
+ showToast('Quest complete: '+q.title+' — '+q.reward);blip(1174);setTimeout(()=>blip(1568),140);qi++;
+ if(q.starts==='puzzle')startWishPuzzle(); // A-Tang's scene ends → she puts every lantern out, the riddle begins
+ if(qi>=quests.length)showToast('✦ The letter is read. 霓虹江湖 is yours. Free roam!');}
+// ---------- the lantern riddle 五灯之谜: order puzzle with fail/reset ----------
+function startWishPuzzle(){wishes.forEach(w=>w.lit=false);wishGot=0;puzzleMode=true;puzzleStep=0;
+ showToast('灯谜开始 The riddle begins — 渡口 Pier first. 按谜面顺序点灯，错一盏全灭。');}
+function lightWish(w){
+ if(puzzleMode){const want=wishes[WISH_ORDER[puzzleStep]];
+  if(w===want){w.lit=true;puzzleStep++;wishGot=puzzleStep;blip(988);setTimeout(()=>blip(1318),120);
+   if(puzzleStep>=WISH_ORDER.length){puzzleMode=false;story.ember=true;
+    showToast('✦ 五灯齐明 Five lamps, one order — somewhere above the market, the dragon stirs. 龙珠火种入手。');
+    const q=quests[qi];if(q&&q.type==='puzzle')completeQuest();}
+   else showToast('灯谜 '+puzzleStep+' / 5 ✓ 下一盏：'+wishes[WISH_ORDER[puzzleStep]].zh+' '+wishes[WISH_ORDER[puzzleStep]].name);}
+  else{wishes.forEach(x=>x.lit=false);wishGot=0;puzzleStep=0;blip(220); // one wrong lamp: all five go dark, start over
+   showToast('✗ 灯谜错了 Wrong lamp — all five go dark. 从渡口重新开始。');}
+  return;}
+ if(!w.lit){w.lit=true;wishGot++;blip(988);setTimeout(()=>blip(1318),120);
+  if(wishGot>=wishes.length){showToast('✦ All five wish lanterns lit 许愿灯全亮 — the rain applauds. 愿望会被听见的。');setTimeout(()=>blip(1568),260);}
+  else showToast('Wish lantern lit 许愿灯 '+wishGot+' / 5');}}
+// ---------- Rin's timed deliveries 限时送灯: a repeatable speed challenge ----------
+function startDelivery(){const p=pick(DELIVERY_POINTS);delivery.active=true;delivery.t=75;
+ delivery.x=p.x;delivery.y=p.y;delivery.name=p.name;
+ showToast('送灯挑战：75 秒内赶到 '+p.name+'! Lantern delivery — 75 seconds, follow the pink marker!');blip(1174);}
+// ---------- the finale 终局抉择: two endings, gated by the letter's completion ----------
+function triggerFinale(){const missing=[];
+ if(shardsGot<12)missing.push('记忆碎片还差 '+(12-shardsGot)+' 片 '+(12-shardsGot)+' memory shards missing');
+ if(!story.ember)missing.push('五盏许愿灯未按谜面点亮 the five lamps are not lit in the riddle’s order');
+ const canTrue=missing.length===0;
+ const lines=canTrue?[
+  {name:'末班车 · 广播 Last Train PA',text:'广播响起：开往十年前灯节的末班车，即将进站。乘客们，请带好你们的记忆。The last train to the lantern festival of ten years ago is arriving. Passengers, please have your memories ready.'},
+  {name:'沈砚 · 龙灯之声 Shen Yan, voice of the dragon',text:'信，读完了？十二片，一片不少。那么，替我做完那个选择。You read it all — twelve pages, none missing. Then make the choice I could not.'},
+  {name:'沈砚 · 龙灯之声 Shen Yan, voice of the dragon',text:'留下，灯芯就是你的，龙灯每个雨夜都会睁眼。离开，车会带你走，灯会继续睡。你选。Stay, and the wick is yours; the dragon opens its eyes every rainy night. Go, and the train takes you; the lamp sleeps on. Choose.'}]
+ :[{name:'末班车 · 广播 Last Train PA',text:'末班车进站了。但龙灯还睡着——'+missing.join('；')+'。The last train is here. But the dragon still sleeps — the letter is unfinished.'},
+  {name:'末班车 · 广播 Last Train PA',text:'车门开着。你可以现在上车，也可以回去把信读完，再回来。The doors are open. Board now — or go finish the letter, and come back.'}];
+ const opts=canTrue?[
+  {label:'留下 · 接过灯芯，做守灯人 Stay — become the Keeper',act:()=>showEnding('true')},
+  {label:'登上末班车 · 离开冷城 Board the last train',act:()=>showEnding('normal')}]
+ :[{label:'登上末班车 · 离开冷城 Board the last train',act:()=>showEnding('normal')},
+  {label:'先下车 · 回去读完这封信 Not yet — finish the letter first',act:()=>{finaleArmed=false;showToast('末班车会等你。集齐十二片记忆、解开灯谜，再回来。The train will wait.');}}];
+ dialog={name:lines[0].name,text:lines[0].text,queue:lines.slice(1),choice:null,
+  onClose:()=>{dialog={name:'终局抉择 · The Choice',text:canTrue?'龙灯在牌坊上睁开了一只眼，望着你。Above the paifang, the dragon has opened one eye, and it is looking at you.':'车门还开着。The doors are still open.',queue:[],choice:opts,onClose:null};}};
+ blip(520);}
+function showEnding(kind){story.ending=kind;endingKind=kind;
+ if(kind==='true'){story.dragonAwake=true;wishes.forEach(w=>w.lit=true);wishGot=wishes.length;}
+ state='ending';const q=quests[qi];if(q&&q.finale)completeQuest();}
+
+// ---------- static layer pre-render (ground, roofs, gate, stalls) ----------
+const base=document.createElement('canvas');base.width=WORLD.w;base.height=WORLD.h;
+const bx=base.getContext('2d');
+function tileRoof(g,x,y,w,h,c){ // 青瓦 tiled roof with ridge + upturned eaves
+ g.fillStyle=c;g.fillRect(x,y,w,h);
+ // wet sheen: diagonal specular sweep across tiles
+ const sh=g.createLinearGradient(x,y,x+w,y+h);
+ sh.addColorStop(0,'rgba(190,230,255,.20)');sh.addColorStop(.45,'rgba(190,230,255,.02)');
+ sh.addColorStop(.75,'rgba(255,120,140,.06)');sh.addColorStop(1,'rgba(0,0,0,.22)');
+ g.fillStyle=sh;g.fillRect(x,y,w,h);
+ g.strokeStyle='rgba(140,190,220,.16)';g.lineWidth=1;
+ for(let ty=y+8;ty<y+h-4;ty+=11){g.beginPath();
+  for(let tx=x+4;tx<x+w-4;tx+=14)g.arc(tx+7,ty,7,Math.PI*.08,Math.PI*.92);g.stroke();}
+ g.strokeStyle='rgba(10,16,28,.55)';
+ for(let tx=x+10;tx<x+w-6;tx+=22){g.beginPath();g.moveTo(tx,y+4);g.lineTo(tx,y+h-4);g.stroke();}
+ // ridge beam
+ g.fillStyle='rgba(210,230,250,.28)';g.fillRect(x+8,y+h/2-3,w-16,5);
+ g.fillStyle='rgba(255,70,88,.75)';g.fillRect(x+8,y+h/2-1,w-16,1.6);
+ // upturned eave corners 飞檐
+ g.fillStyle=c;
+ for(const[sx,sy]of[[x,y],[x+w,y],[x,y+h],[x+w,y+h]]){
+  const dx=sx===x?-1:1,dy=sy===y?-1:1;
+  g.beginPath();g.moveTo(sx,sy);g.quadraticCurveTo(sx+dx*17,sy+dy*4,sx+dx*21,sy-dy*9);
+  g.quadraticCurveTo(sx+dx*8,sy+dy*9,sx,sy+dy*13);g.closePath();g.fill();}}
+function renderBase(){const g=bx;
+ g.fillStyle='#0a111f';g.fillRect(0,0,WORLD.w,WORLD.h);
+ for(const d of districts){g.fillStyle=d.c;g.fillRect(d.x,d.y,d.w,d.h);
+  // faint stone-slab texture
+  g.strokeStyle='rgba(150,190,235,.045)';g.lineWidth=1;
+  for(let x=d.x+46;x<d.x+d.w;x+=92){g.beginPath();g.moveTo(x,d.y);g.lineTo(x,d.y+d.h);g.stroke();}
+  for(let y=d.y+46;y<d.y+d.h;y+=92){g.beginPath();g.moveTo(d.x,y);g.lineTo(d.x+d.w,y);g.stroke();}}
+ // river
+ const rg=g.createLinearGradient(0,1240,0,1360);rg.addColorStop(0,'#0c2236');rg.addColorStop(.5,'#12314c');rg.addColorStop(1,'#0b1e30');
+ g.fillStyle=rg;g.fillRect(0,1240,1150,120);
+ // parks
+ g.fillStyle='#0d2822';[[2380,1960,520,420],[180,1960,460,380],[1260,120,420,320]].forEach(([x,y,w,h])=>{
+  g.beginPath();g.roundRect(x,y,w,h,60);g.fill();
+  g.strokeStyle='rgba(90,220,190,.18)';g.stroke();});
+ // plaza stone
+ g.fillStyle='#131c30';g.beginPath();g.roundRect(plaza.x-30,plaza.y-20,plaza.w+60,plaza.h+70,26);g.fill();
+ g.strokeStyle='rgba(255,196,107,.22)';g.lineWidth=2;g.stroke();
+ g.strokeStyle='rgba(160,200,245,.09)';g.lineWidth=1;
+ for(let x=plaza.x-30;x<plaza.x+plaza.w+30;x+=54){g.beginPath();g.moveTo(x,plaza.y-20);g.lineTo(x,plaza.y+plaza.h+50);g.stroke();}
+ for(let y=plaza.y-20;y<plaza.y+plaza.h+50;y+=54){g.beginPath();g.moveTo(plaza.x-30,y);g.lineTo(plaza.x+plaza.w+30,y);g.stroke();}
+ // roads: wet asphalt with aggregate texture + worn patches
+ for(const r of roads){g.fillStyle='#182136';g.fillRect(r.x,r.y,r.w,r.h);
+  g.fillStyle='rgba(120,180,240,.06)';g.fillRect(r.x,r.y,r.w,r.h);
+  for(let i=0;i<260;i++){const px=r.x+rnd()*r.w,py=r.y+rnd()*r.h;
+   g.fillStyle=rnd()<.5?'rgba(200,225,255,.07)':'rgba(0,0,0,.16)';
+   g.fillRect(px,py,1.6,1.6);}
+  for(let i=0;i<7;i++){const px=r.x+rnd()*r.w,py=r.y+rnd()*r.h;
+   const pg=g.createRadialGradient(px,py,2,px,py,rr(30,80));
+   pg.addColorStop(0,'rgba(90,150,225,.10)');pg.addColorStop(1,'rgba(90,150,225,0)');
+   g.fillStyle=pg;g.beginPath();g.arc(px,py,80,0,7);g.fill();}
+  g.strokeStyle='rgba(180,215,255,.2)';g.lineWidth=2;g.strokeRect(r.x+2,r.y+2,r.w-4,r.h-4);
+  g.fillStyle='rgba(235,244,255,.42)';
+  if(r.v)for(let y=16;y<WORLD.h;y+=64)g.fillRect(r.x+r.w/2-2,y,4,30);
+  else for(let x=16;x<WORLD.w;x+=64)g.fillRect(x,r.y+r.h/2-2,30,4);}
+ // puddle bases (dynamic shimmer drawn later)
+ for(const p of puddles){g.fillStyle='rgba(90,150,220,.10)';
+  g.beginPath();g.ellipse(p.x,p.y,p.rx,p.ry,0,0,7);g.fill();}
+ // buildings
+ const sorted=[...buildings].sort((a,b)=>a.y+a.h-b.y-b.h);
+ for(const b of sorted){
+  // soft ambient-occlusion contact shadow (AAA grounding)
+  const ao=g.createRadialGradient(b.x+b.w/2,b.y+b.h+8,10,b.x+b.w/2,b.y+b.h+8,b.w*.72);
+  ao.addColorStop(0,'rgba(0,0,0,.62)');ao.addColorStop(1,'rgba(0,0,0,0)');
+  g.fillStyle=ao;g.beginPath();g.ellipse(b.x+b.w/2,b.y+b.h+8,b.w*.72,34,0,0,7);g.fill();
+  g.fillStyle='rgba(0,0,0,.55)';g.fillRect(b.x+12,b.y+16,b.w,b.h);
+  // facade vertical gradient: darker base, lit crown
+  const bg=g.createLinearGradient(0,b.y,0,b.y+b.h);
+  bg.addColorStop(0,b.c);bg.addColorStop(1,'#0a1220');
+  g.fillStyle=bg;g.fillRect(b.x,b.y,b.w,b.h);
+  // facade panel seams + grime streaks
+  g.strokeStyle='rgba(160,200,245,.07)';g.lineWidth=1;
+  for(let fx=b.x+26;fx<b.x+b.w-8;fx+=26){g.beginPath();g.moveTo(fx,b.y+b.h*.55);g.lineTo(fx,b.y+b.h);g.stroke();}
+  for(let i=0;i<5;i++){const gx=b.x+rnd()*b.w;
+   const gg=g.createLinearGradient(0,b.y+b.h*.5,0,b.y+b.h);
+   gg.addColorStop(0,'rgba(0,0,0,.28)');gg.addColorStop(1,'rgba(0,0,0,0)');
+   g.fillStyle=gg;g.fillRect(gx,b.y+b.h*.5,rr(3,9),b.h*.5);}
+  // rim light on roof-facing edges
+  g.strokeStyle='rgba(190,230,255,.35)';g.lineWidth=1.6;
+  g.beginPath();g.moveTo(b.x,b.y+b.h);g.lineTo(b.x,b.y);g.lineTo(b.x+b.w,b.y);g.stroke();
+  // lit facade strip at street edge
+  const fg=g.createLinearGradient(0,b.y+b.h-26,0,b.y+b.h);
+  fg.addColorStop(0,'rgba(0,0,0,0)');fg.addColorStop(1,'rgba(150,200,255,.13)');
+  g.fillStyle=fg;g.fillRect(b.x,b.y+b.h-26,b.w,26);
+  tileRoof(g,b.x+13,b.y+7-b.hgt*.3,b.w-26,b.h*.58,b.roof);
+  for(const[wx,wy,r]of b.wins){if(wy<b.rows*.52)continue;const wc=r<.16?'255,205,130':r<.3?'255,150,160':'150,205,255';
+   // window light spill halo
+   const wg=g.createRadialGradient(b.x+15+wx*26,b.y+19+wy*26-b.hgt*.3,1,b.x+15+wx*26,b.y+19+wy*26-b.hgt*.3,17);
+   wg.addColorStop(0,'rgba('+wc+',.34)');wg.addColorStop(1,'rgba('+wc+',0)');
+   g.fillStyle=wg;g.beginPath();g.arc(b.x+15+wx*26,b.y+19+wy*26-b.hgt*.3,17,0,7);g.fill();
+   g.fillStyle='rgba('+wc+',.95)';
+   g.fillRect(b.x+10+wx*26,b.y+12+wy*26-b.hgt*.3,11,14);
+   g.fillStyle='rgba(255,255,255,.35)';g.fillRect(b.x+10+wx*26,b.y+12+wy*26-b.hgt*.3,11,3);
+   g.fillStyle='rgba(10,16,28,.55)';g.fillRect(b.x+15+wx*26,b.y+12+wy*26-b.hgt*.3,1.4,14);}}
+ // stalls: striped awnings 庙会摊位
+ for(const s of stalls){g.fillStyle='rgba(0,0,0,.5)';g.fillRect(s.x-s.w/2+6,s.y+8,s.w,s.h);
+  g.fillStyle='#1a2742';g.fillRect(s.x-s.w/2,s.y,s.w,s.h);
+  for(let i=0;i<6;i++){g.fillStyle=i%2?'#39496a':s.c;g.globalAlpha=.88;
+   g.beginPath();g.moveTo(s.x-s.w/2+i*s.w/6,s.y);g.lineTo(s.x-s.w/2+(i+1)*s.w/6,s.y);
+   g.lineTo(s.x-s.w/2+(i+1)*s.w/6-4,s.y-17);g.lineTo(s.x-s.w/2+i*s.w/6+4,s.y-17);g.closePath();g.fill();}
+  g.globalAlpha=1;g.fillStyle='rgba(255,230,190,.9)';
+  for(let i=0;i<4;i++){g.beginPath();g.arc(s.x-s.w/2+13+i*20,s.y+13,3,0,7);g.fill();}}
+ drawGate(g);drawLion(g,gate.x-168,gate.y+118);drawLion(g,gate.x+168,gate.y+118);
+ // landmark silhouettes: clocktower / central station / hilltop temple
+ { // clocktower 钟楼: tower shaft + glowing clock face + spire
+  const x=2850,y=380;g.fillStyle='rgba(0,0,0,.5)';g.beginPath();g.ellipse(x,y+86,64,16,0,0,7);g.fill();
+  const tg2=g.createLinearGradient(0,y-120,0,y+84);tg2.addColorStop(0,'#1d2c49');tg2.addColorStop(1,'#0d1526');
+  g.fillStyle=tg2;g.fillRect(x-26,y-96,52,180);
+  g.strokeStyle='rgba(95,216,255,.75)';g.lineWidth=2;g.strokeRect(x-26,y-96,52,180);
+  tileRoof(g,x-40,y-128,80,34,'#22364f');
+  g.fillStyle=GOLD;g.beginPath();g.moveTo(x,y-158);g.lineTo(x+7,y-128);g.lineTo(x-7,y-128);g.closePath();g.fill();
+  g.fillStyle='#0a1424';g.beginPath();g.arc(x,y-58,19,0,7);g.fill();
+  g.strokeStyle=GOLD;g.lineWidth=2.4;g.shadowColor=GOLD;g.shadowBlur=10;g.stroke();g.shadowBlur=0;
+  g.strokeStyle='#ffe9c4';g.lineWidth=2.2;g.beginPath();
+  g.moveTo(x,y-58);g.lineTo(x,y-71);g.moveTo(x,y-58);g.lineTo(x+9,y-52);g.stroke();
+  g.fillStyle='rgba(255,196,107,.9)';g.font='bold 15px '+SERIF;g.textAlign='center';g.fillText('钟 楼',x,y+112);}
+ { // central station 车站: long canopy + platform + station sign
+  const x=2850,y=1400;g.fillStyle='rgba(0,0,0,.5)';g.beginPath();g.ellipse(x,y+64,190,18,0,0,7);g.fill();
+  g.fillStyle='#141f36';g.fillRect(x-170,y-58,340,96);
+  g.strokeStyle='rgba(95,216,255,.6)';g.lineWidth=2;g.strokeRect(x-170,y-58,340,96);
+  tileRoof(g,x-186,y-96,372,40,'#273d59');
+  g.strokeStyle=RED;g.lineWidth=2.2;g.shadowColor=RED;g.shadowBlur=9;
+  g.beginPath();g.moveTo(x-186,y-56);g.lineTo(x+186,y-56);g.stroke();g.shadowBlur=0;
+  g.fillStyle='rgba(150,205,255,.9)';
+  for(let i=-3;i<=3;i++)g.fillRect(x+i*44-13,y-34,26,44);
+  g.fillStyle='#0d1526';g.beginPath();g.roundRect(x-58,y-138,116,34,5);g.fill();
+  g.strokeStyle=GOLD;g.lineWidth=1.8;g.stroke();
+  g.fillStyle='#ffe9c4';g.font='bold 21px '+SERIF;g.textAlign='center';g.fillText('中 央 车 站',x,y-113);
+  g.fillStyle='rgba(180,215,255,.35)';g.fillRect(x-190,y+44,380,7);}
+ { // hilltop temple 山顶庙: steps + mountain gate + tiled roof
+  const x=2600,y=2220;g.fillStyle='rgba(0,0,0,.5)';g.beginPath();g.ellipse(x,y+96,120,18,0,0,7);g.fill();
+  g.fillStyle='#1a2742';for(let i=0;i<4;i++)g.fillRect(x-66+i*9,y+58+i*11,132-i*18,9);
+  g.strokeStyle='rgba(79,232,192,.5)';g.lineWidth=1.4;for(let i=0;i<4;i++)g.strokeRect(x-66+i*9,y+58+i*11,132-i*18,9);
+  for(const px of[x-52,x+52]){const pg2=g.createLinearGradient(px-9,0,px+9,0);
+   pg2.addColorStop(0,'#3a1420');pg2.addColorStop(.5,'#7a2233');pg2.addColorStop(1,'#2c1018');
+   g.fillStyle=pg2;g.fillRect(px-9,y-38,18,102);}
+  g.fillStyle='#5c1a28';g.fillRect(x-84,y-44,168,13);
+  g.strokeStyle='rgba(255,196,107,.8)';g.lineWidth=1.5;g.strokeRect(x-84,y-44,168,13);
+  tileRoof(g,x-96,y-84,192,38,'#22364f');
+  tileRoof(g,x-58,y-116,116,32,'#273d59');
+  g.fillStyle='#0d1526';g.beginPath();g.roundRect(x-40,y-40,80,27,4);g.fill();
+  g.strokeStyle=GOLD;g.lineWidth=1.6;g.stroke();
+  g.fillStyle='#ffe9c4';g.font='bold 17px '+SERIF;g.textAlign='center';g.fillText('山 顶 庙',x,y-20);}
+ // trees
+ for(const t of trees){g.fillStyle='rgba(0,0,0,.4)';g.beginPath();g.ellipse(t.x+5,t.y+7,t.r,t.r*.55,0,0,7);g.fill();
+  g.fillStyle=t.blossom?'#2a1e30':'#0f2e28';g.beginPath();g.arc(t.x,t.y,t.r,0,7);g.fill();
+  g.fillStyle=t.blossom?'#4a2c44':'#17503f';g.beginPath();g.arc(t.x-t.r*.25,t.y-t.r*.3,t.r*.62,0,7);g.fill();
+  g.fillStyle=t.blossom?'rgba(255,170,200,.75)':'rgba(190,230,255,.5)';
+  for(let i=0;i<7;i++){g.beginPath();g.arc(t.x+Math.cos(i*2.4+t.ph)*t.r*.55,t.y+Math.sin(i*2.4+t.ph)*t.r*.5,2.4,0,7);g.fill();}}}
+function drawGate(g){const{x,y}=gate; // 唐人街牌坊 paifang
+ g.fillStyle='rgba(0,0,0,.55)';g.fillRect(x-196,y+92,392,26);
+ // pillars
+ for(const px of[x-168,x-58,x+58,x+168]){
+  const pg=g.createLinearGradient(px-11,0,px+11,0);
+  pg.addColorStop(0,'#3a1420');pg.addColorStop(.5,'#7a2233');pg.addColorStop(1,'#2c1018');
+  g.fillStyle=pg;g.fillRect(px-11,y-58,22,168);
+  g.fillStyle='#c8a24a';g.fillRect(px-14,y+96,28,14);g.fillRect(px-14,y-66,28,9);
+  g.strokeStyle='rgba(95,216,255,.85)';g.lineWidth=2;
+  g.beginPath();g.moveTo(px-11,y-40);g.lineTo(px-11,y+92);g.stroke();
+  g.beginPath();g.moveTo(px+11,y-40);g.lineTo(px+11,y+92);g.stroke();}
+ // beams
+ g.fillStyle='#5c1a28';g.fillRect(x-196,y-52,392,17);g.fillRect(x-150,y-96,300,15);
+ g.strokeStyle='rgba(255,196,107,.8)';g.lineWidth=1.6;
+ g.strokeRect(x-196,y-52,392,17);g.strokeRect(x-150,y-96,300,15);
+ // double tiled roofs with LED eaves
+ tileRoof(g,x-216,y-92,432,42,'#22364f');
+ tileRoof(g,x-168,y-138,336,44,'#273d59');
+ g.strokeStyle=CYAN;g.lineWidth=2.4;g.shadowColor=CYAN;g.shadowBlur=12;
+ g.beginPath();g.moveTo(x-216,y-50);g.lineTo(x+216,y-50);g.stroke();
+ g.strokeStyle=RED;g.shadowColor=RED;
+ g.beginPath();g.moveTo(x-168,y-94);g.lineTo(x+168,y-94);g.stroke();g.shadowBlur=0;
+ // central plaque
+ g.fillStyle='#0d1526';g.beginPath();g.roundRect(x-104,y-88,208,40,6);g.fill();
+ g.strokeStyle=GOLD;g.lineWidth=2;g.stroke();
+ g.fillStyle='#ffe9c4';g.font='bold 30px '+SERIF;g.textAlign='center';
+ g.shadowColor=GOLD;g.shadowBlur=14;g.fillText('唐 人 街',x,y-58);g.shadowBlur=0;
+ g.fillStyle='rgba(220,238,255,.9)';g.font='13px '+SERIF;
+ g.fillText('N E O N   M A R K E T',x,y-24);}
+function drawLion(g,x,y){ // 机甲舞狮 mecha lion statue
+ g.save();g.translate(x,y);
+ g.fillStyle='rgba(0,0,0,.55)';g.beginPath();g.ellipse(0,30,44,13,0,0,7);g.fill();
+ g.fillStyle='#1c2942';g.beginPath();g.roundRect(-34,16,68,16,4);g.fill();
+ g.strokeStyle='rgba(95,216,255,.6)';g.strokeRect(-34,16,68,16);
+ // body: segmented armor
+ for(let i=0;i<4;i++){g.fillStyle=i%2?'#27395c':'#31466e';
+  g.beginPath();g.ellipse(-6+i*4,4-i*3,30-i*3,20-i*2,0,0,7);g.fill();}
+ g.strokeStyle='rgba(255,70,88,.75)';g.lineWidth=2;
+ for(let i=0;i<3;i++){g.beginPath();g.arc(-6,2,24-i*6,Math.PI*.15,Math.PI*.85);g.stroke();}
+ // head: dark armor + red mane segments + gold horn
+ for(let i=0;i<9;i++){const a=Math.PI*(.75+i*.19);
+  g.fillStyle=i%2?'#a01830':'#c82840';
+  g.beginPath();g.arc(22+Math.cos(a)*23,-14+Math.sin(a)*23,8.5,0,7);g.fill();}
+ g.fillStyle='#2c3c5e';g.beginPath();g.arc(22,-14,20,0,7);g.fill();
+ g.strokeStyle=GOLD;g.lineWidth=2.2;g.beginPath();g.arc(22,-14,20,0,7);g.stroke();
+ g.fillStyle=GOLD;g.beginPath();g.moveTo(22,-44);g.lineTo(28,-30);g.lineTo(16,-30);g.closePath();g.fill();
+ g.beginPath();g.arc(22,-46,4.6,0,7);g.fill();
+ // brow plates + glowing eyes
+ g.fillStyle='#e8eef8';
+ g.beginPath();g.ellipse(13,-22,7,4.4,-.4,0,7);g.fill();
+ g.beginPath();g.ellipse(31,-22,7,4.4,.4,0,7);g.fill();
+ g.fillStyle=CYAN;g.shadowColor=CYAN;g.shadowBlur=13;
+ g.beginPath();g.arc(14,-18,3.8,0,7);g.arc(30,-18,3.8,0,7);g.fill();g.shadowBlur=0;
+ // nose + jaw with teeth
+ g.fillStyle=RED;g.beginPath();g.ellipse(22,-9,6,4,0,0,7);g.fill();
+ g.fillStyle='#141e33';g.beginPath();g.roundRect(9,-5,26,9,3);g.fill();
+ g.fillStyle='#fff';for(let i=0;i<5;i++)g.fillRect(11+i*5,-5,3.4,6);
+ g.strokeStyle='rgba(255,70,88,.85)';g.lineWidth=1.8;
+ g.beginPath();g.roundRect(9,-5,26,9,3);g.stroke();
+ g.restore();}
+renderBase();
+// film grain pattern
+const grain=document.createElement('canvas');grain.width=grain.height=140;
+{const gg=grain.getContext('2d'),id=gg.createImageData(140,140);
+ for(let i=0;i<id.data.length;i+=4){const v=Math.random()*255;id.data[i]=id.data[i+1]=id.data[i+2]=v;id.data[i+3]=14;}
+ gg.putImageData(id,0,0);}
+
+// ---------- update ----------
+function collide(p,r){for(const b of buildings){const nx=clamp(p.x,b.x,b.x+b.w),ny=clamp(p.y,b.y,b.y+b.h);
+ const dx=p.x-nx,dy=p.y-ny,d2=dx*dx+dy*dy;if(d2<r*r&&d2>0){const d=Math.sqrt(d2);p.x=nx+dx/d*r;p.y=ny+dy/d*r;}}}
+let last=performance.now();
+function update(now){const dt=Math.min(.05,(now-last)/1000);last=now;time+=dt;
+ if(window.__FT!==undefined)time=window.__FT; // screenshot staging freeze
+ if(state==='play'&&!dialog&&!mapOpen){
+  let ax=(keys['d']||keys['arrowright']?1:0)-(keys['a']||keys['arrowleft']?1:0);
+  let ay=(keys['s']||keys['arrowdown']?1:0)-(keys['w']||keys['arrowup']?1:0);
+  if(joy.active&&(Math.abs(joy.x)>.16||Math.abs(joy.y)>.16)){ax=joy.x;ay=joy.y;} // touch joystick (analog)
+  const run=(keys['shift']||touchRun)?1.75:1,sp=218*run;
+  let m=Math.hypot(ax,ay);if(m>1){ax/=m;ay/=m;m=1;}
+  player.vx=ax*sp;player.vy=ay*sp;
+  player.x=clamp(player.x+player.vx*dt,24,WORLD.w-24);player.y=clamp(player.y+player.vy*dt,24,WORLD.h-24);
+  if(Math.abs(ax)>.3){player.dir=ax>0?1:-1;player.face='side';}else if(Math.abs(ay)>.3)player.face=ay>0?'down':'up';
+  player.moving=m>.16;if(player.moving)player.walk+=dt*(run>1?13:9);
+  collide(player,17);
+  for(const s of shards)if(!s.got&&dist(player,s)<42){s.got=true;shardsGot++;blip(1318);
+   const si=shards.indexOf(s); // every shard is a page of Shen Yan's letter — it is read on pickup, in order they assemble the whole
+   showDialog('记忆碎片 · 第 '+(si+1)+' 片 Memory Shard '+(si+1)+' / 12','「'+LETTER[si]+'」');
+   const q=quests[qi];if(q&&q.type==='shards'&&shardsGot>=q.need)completeQuest();}
+  if(wishCd>0)wishCd-=dt;
+  for(const wsh of wishes)if(!wsh.lit&&wishCd<=0&&dist(player,wsh)<48){wishCd=.9;lightWish(wsh);}
+  if(delivery.active){delivery.t-=dt; // timed delivery: reach the marker before the lantern cools
+   if(Math.hypot(player.x-delivery.x,player.y-delivery.y)<110){delivery.active=false;delivery.done++;blip(1568);
+    showToast('✦ 送达！Delivered with '+Math.ceil(delivery.t)+'s to spare — 送灯成功 '+delivery.done+' 次。找凛接下一单。');}
+   else if(delivery.t<=0){delivery.active=false;blip(220);
+    showToast('灯笼凉了… The lantern went cold. Talk to Rin to try again.');}}
+  for(const l of landmarks)if(!l.seen&&dist(player,l)<155){l.seen=true;found++;showToast('Landmark: '+l.name+' '+l.zh+'  ('+found+'/8)');blip(784);}
+  {const q=quests[qi]; // quest arrivals — the finale quest opens the ending choice instead of completing
+   if(q&&q.type==='goto'){const gd=Math.hypot(player.x-q.tx,player.y-q.ty);
+    if(q.finale){if(gd>220)finaleArmed=true;else if(finaleArmed&&gd<110){finaleArmed=false;triggerFinale();}}
+    else if(gd<110)completeQuest();}}
+ }
+ for(const n of npcs){n.t-=dt;if(n.t<0){n.t=rr(2,6);n.tx=n.hx+rr(-130,130);n.ty=n.hy+rr(-110,110);}
+  const d=Math.hypot(n.tx-n.x,n.ty-n.y);n.moving=d>6;if(d>6){const dx=(n.tx-n.x)/d,dy=(n.ty-n.y)/d;n.x+=dx*42*dt;n.y+=dy*42*dt;if(Math.abs(dx)>.45){n.dir=dx>0?1:-1;n.face='side';}else n.face=dy>0?'down':'up';n.ph+=dt*8;}}
+ for(const c of cars){c.pos+=c.sp*dt;const lim=c.v?WORLD.h:WORLD.w;if(c.pos>lim+80)c.pos=-80;if(c.pos<-80)c.pos=lim+80;}
+ for(const s of sky){s.x+=s.sp*dt;s.y-=s.sp*.35*dt;if(s.x>WORLD.w+40)s.x=-40;if(s.y<-40)s.y=WORLD.h+40;}
+ cam.x+=(clamp(player.x-W/2,0,WORLD.w-W)-cam.x)*Math.min(1,dt*5);
+ cam.y+=(clamp(player.y-H/2,0,WORLD.h-H)-cam.y)*Math.min(1,dt*5);
+ if(toastT>0)toastT-=dt;
+ draw();requestAnimationFrame(update);}
+// ---------- dynamic draw helpers ----------
+const inView=(x,y,m=90)=>x>cam.x-m&&x<cam.x+W+m&&y>cam.y-m&&y<cam.y+H+m;
+function glowPool(x,y,r,color,a){const g=ctx.createRadialGradient(x,y,2,x,y,r);
+ g.addColorStop(0,color);g.addColorStop(1,'rgba(0,0,0,0)');
+ ctx.save();ctx.globalAlpha=a;ctx.fillStyle=g;ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fill();ctx.restore();}
+function lantern(x,y,s,red,ph){const sway=Math.sin(time*1.6+ph)*2.2;
+ ctx.save();ctx.translate(x+sway,y);
+ glowPool(0,4,44*s,red?'rgba(255,70,70,.55)':'rgba(95,216,255,.5)',.5);
+ ctx.strokeStyle='rgba(200,220,250,.55)';ctx.lineWidth=1;
+ ctx.beginPath();ctx.moveTo(-sway,-13*s);ctx.lineTo(0,-9*s);ctx.stroke();
+ const g=ctx.createRadialGradient(-3*s,-3*s,2,0,0,15*s);
+ if(red){g.addColorStop(0,'#ffb0a0');g.addColorStop(.45,'#ff4658');g.addColorStop(1,'#a01830');}
+ else{g.addColorStop(0,'#d8f6ff');g.addColorStop(.45,'#5fd8ff');g.addColorStop(1,'#1a6a9a');}
+ ctx.fillStyle=g;ctx.beginPath();ctx.ellipse(0,0,12.5*s,10.5*s,0,0,7);ctx.fill();
+ ctx.strokeStyle='rgba(90,10,20,.4)';ctx.lineWidth=1;
+ for(const k of[-.62,-.3,0,.3,.62]){ctx.beginPath();ctx.ellipse(0,0,12.5*s*Math.abs(Math.cos(k*1.4))+.1,10.5*s,0,0,7);ctx.stroke();}
+ ctx.fillStyle=GOLD;ctx.fillRect(-4.5*s,-12.5*s,9*s,3.4*s);ctx.fillRect(-4.5*s,9*s,9*s,3.4*s);
+ ctx.fillStyle='#fff2d8';ctx.font='bold '+(11*s)+'px '+SERIF;ctx.textAlign='center';
+ ctx.fillText(red?'福':'灯',0,4*s);
+ ctx.strokeStyle=red?'rgba(255,120,120,.9)':'rgba(150,230,255,.9)';ctx.lineWidth=1.6;
+ ctx.beginPath();ctx.moveTo(0,12.5*s);ctx.lineTo(Math.sin(time*2.2+ph)*3,22*s);ctx.stroke();
+ ctx.restore();}
+function limb(x1,y1,x2,y2,x3,y3,col,w){ctx.strokeStyle=col;ctx.lineWidth=w;ctx.lineCap='round';ctx.lineJoin='round';
+ ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.lineTo(x3,y3);ctx.stroke();}
+const STYLES={
+ player:{coat:'#2b3d5c',coat2:'#141f33',trim:RED,pants:'#1a2438',skin:'#f0d2ba',hair:'#141a28',long:true},
+ mio:{coat:'#c94f7c',coat2:'#6e2440',trim:'#ffd7e6',pants:'#2a2f45',skin:'#f6dcc8',hair:'#5a2e3e'},
+ chen:{coat:'#8a6a42',coat2:'#4a3822',trim:'#ffe2b0',pants:'#33302c',skin:'#e8c4a0',hair:'#c9c9c9'},
+ sora:{coat:'#2e5f8a',coat2:'#17334e',trim:'#aee2ff',pants:'#22283d',skin:'#f2d7c4',hair:'#1d2c4a'},
+ lin:{coat:'#5b4a8a',coat2:'#2c2148',trim:'#d8ccff',pants:'#262038',skin:'#f4dec9',hair:'#191423',long:true},
+ rin:{coat:'#1f7a5c',coat2:'#0f4030',trim:'#b8ffe0',pants:'#24303a',skin:'#eecfae',hair:'#241a14'},
+ yue:{coat:'#7a4a52',coat2:'#40262c',trim:'#ffd9c9',pants:'#3a2c30',skin:'#ecc9ae',hair:'#d8d8dc',long:true}};
+function person(x,y,c,dir,walk,isPlayer,hat,style,face,moving,ph){
+ const S=STYLES[style]||STYLES.player,side=face==='side',up=face==='up';
+ const mv=moving?1:0,bob=mv?Math.abs(Math.sin(walk))*2.4:Math.sin(time*2+(ph||0))*.8;
+ const sw=mv?Math.sin(walk):0,hemSway=sw*3+Math.sin(time*2.4+(ph||0))*1.2;
+ ctx.save();ctx.translate(x,y);
+ // wet-ground reflection + contact shadow
+ const rg=ctx.createLinearGradient(0,20,0,52);rg.addColorStop(0,S.coat);rg.addColorStop(1,'rgba(0,0,0,0)');
+ ctx.save();ctx.globalAlpha=.20;ctx.fillStyle=rg;
+ ctx.beginPath();ctx.ellipse(Math.sin(time*3+x)*1.5,34,13,15,0,0,7);ctx.fill();ctx.restore();
+ ctx.fillStyle='rgba(0,0,0,.55)';ctx.beginPath();ctx.ellipse(0,21,15,5.5,0,0,7);ctx.fill();
+ glowPool(0,16,32,'rgba(120,190,255,.32)',.32);
+ ctx.translate(0,-bob);
+ const hipY=S.long?2:-6,shY=-29;
+ // legs (two-segment, opposite swing, shoes)
+ for(const s of[-1,1]){const ph2=sw*s,fx=s*4.6+ph2*8,fy=20-Math.max(0,ph2)*3.4;
+  limb(s*4.2,hipY,s*4.6+ph2*4,(hipY+20)/2,fx,fy-2,S.pants,6.2);
+  ctx.fillStyle='#101623';ctx.beginPath();ctx.ellipse(fx+(side?dir*2.4:0),fy,5,2.6,0,0,7);ctx.fill();
+  ctx.fillStyle='rgba(150,220,255,.5)';ctx.fillRect(fx-4,fy-3.4,8,1.3);}
+ // rin courier backpack (behind body)
+ if(style==='rin'){ctx.fillStyle='#c8a24a';ctx.beginPath();ctx.roundRect(dir>0?-19:6,-34,13,20,3);ctx.fill();
+  ctx.fillStyle='#8a6a2a';ctx.fillRect(dir>0?-19:6,-27,13,3);
+  ctx.fillStyle='#fff2d8';ctx.font='bold 9px '+SERIF;ctx.textAlign='center';
+  ctx.fillText('递',dir>0?-12.5:12.5,-19);}
+ // torso / coat 长衫·旗袍·外套 with flared swaying hem
+ const hemY=S.long?11:2,hemW=(S.long?13.5:11.5)+Math.abs(hemSway)*.4;
+ const g=ctx.createLinearGradient(0,shY,0,hemY+4);g.addColorStop(0,S.coat);g.addColorStop(1,S.coat2);
+ ctx.fillStyle=g;ctx.beginPath();
+ ctx.moveTo(-10.5,shY+3);ctx.quadraticCurveTo(-11.5,-14,-hemW+hemSway*.4,hemY);
+ ctx.quadraticCurveTo(hemSway,hemY+4.5,hemW+hemSway*.4,hemY);
+ ctx.quadraticCurveTo(11.5,-14,10.5,shY+3);
+ ctx.quadraticCurveTo(0,shY-3.5,-10.5,shY+3);ctx.fill();
+ // neon rim light: cyan left, crimson right
+ ctx.lineWidth=1.7;ctx.shadowBlur=6;
+ ctx.strokeStyle='rgba(140,225,255,.9)';ctx.shadowColor=CYAN;
+ ctx.beginPath();ctx.moveTo(-10.5,shY+4);ctx.quadraticCurveTo(-11.8,-14,-hemW+hemSway*.4,hemY);ctx.stroke();
+ ctx.strokeStyle='rgba(255,110,130,.65)';ctx.shadowColor=RED;
+ ctx.beginPath();ctx.moveTo(10.5,shY+4);ctx.quadraticCurveTo(11.8,-14,hemW+hemSway*.4,hemY);ctx.stroke();
+ ctx.shadowBlur=0;
+ if(!up){ // collar V + frog buttons 盘扣 + trim
+  ctx.strokeStyle=S.trim;ctx.lineWidth=1.8;
+  ctx.beginPath();ctx.moveTo(-5.5,shY+1);ctx.lineTo(0,shY+9);ctx.lineTo(5.5,shY+1);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(0,shY+9);ctx.lineTo(hemSway*.5,hemY-1);ctx.stroke();
+  ctx.fillStyle=GOLD;for(let i=0;i<3;i++){ctx.beginPath();ctx.arc(3,shY+13+i*7.5,1.6,0,7);ctx.fill();
+   ctx.strokeStyle='rgba(255,225,170,.8)';ctx.lineWidth=1;
+   ctx.beginPath();ctx.moveTo(-1.5,shY+13+i*7.5);ctx.lineTo(3,shY+13+i*7.5);ctx.stroke();}
+  ctx.strokeStyle='rgba(255,220,170,.55)';ctx.lineWidth=1.4;
+  ctx.beginPath();ctx.moveTo(-hemW+hemSway*.4,hemY-2.5);ctx.quadraticCurveTo(hemSway,hemY+2,hemW+hemSway*.4,hemY-2.5);ctx.stroke();}
+ if(style==='chen'&&!up){ // apron 围裙 + towel
+  ctx.fillStyle='rgba(240,238,230,.92)';ctx.beginPath();
+  ctx.moveTo(-8,-20);ctx.lineTo(8,-20);ctx.lineTo(9.5,8);ctx.quadraticCurveTo(0,11,-9.5,8);ctx.closePath();ctx.fill();
+  ctx.strokeStyle='rgba(160,60,50,.7)';ctx.lineWidth=1.4;
+  ctx.beginPath();ctx.moveTo(-8,-12);ctx.lineTo(8,-12);ctx.stroke();
+  ctx.fillStyle='#d8e6f2';ctx.fillRect(-13.5,-27,5,15);}
+ // arms: shoulder-elbow-hand, swing opposite to legs; style poses override
+ const idle=Math.sin(time*2.2+(ph||0));
+ for(const s of[-1,1]){let hx=s*13.5-sw*s*7,hy=-6+Math.abs(sw)*1.5,ex=s*13,ey=-17;
+  if(isPlayer&&s===dir){hx=dir*8;hy=-24;ex=dir*13.5;ey=-16;} // hand up holding umbrella
+  if(style==='mio'&&!mv){hx=s*5;hy=-19+idle*.6;ex=s*12;ey=-16;} // holding camera
+  if(style==='chen'&&!mv){hx=s*6;hy=-13+(s>0?idle*1.6:0);ex=s*12.5;ey=-18;} // stirring bowl
+  if(style==='sora'&&!mv){hx=s>0?7:-8;hy=s>0?-14+idle*2.4:-17;ex=s*13;ey=-18;} // strumming
+  if(style==='lin'&&!mv){hx=s*5.5;hy=-15;ex=s*12;ey=-17;} // holding book
+  if(style==='yue'&&s>0&&!mv){hx=12;hy=-8+idle*.8;ex=13;ey=-17;} // flower basket arm
+  limb(s*9.5,shY+4,ex,ey,hx,hy,S.coat,5.6);
+  ctx.strokeStyle='rgba(140,225,255,.45)';ctx.lineWidth=1.2;
+  ctx.beginPath();ctx.moveTo(s*9.5,shY+2);ctx.lineTo(ex,ey-2);ctx.stroke();
+  ctx.fillStyle=S.skin;ctx.beginPath();ctx.arc(hx,hy,3,0,7);ctx.fill();}
+ // props on chest
+ if(style==='mio'&&!up){ctx.strokeStyle='#2a2a33';ctx.lineWidth=2;
+  ctx.beginPath();ctx.moveTo(-7,shY+2);ctx.lineTo(6,-17);ctx.stroke();
+  ctx.fillStyle='#1c1f28';ctx.beginPath();ctx.roundRect(-6.5,-21,13,9,2);ctx.fill();
+  ctx.fillStyle='#39445c';ctx.beginPath();ctx.arc(0,-16.5,3.6,0,7);ctx.fill();
+  ctx.fillStyle='#bfe6ff';ctx.beginPath();ctx.arc(-1,-17.5,1.4,0,7);ctx.fill();
+  if(Math.sin(time*.7+(ph||0))>.93){ctx.fillStyle='rgba(255,255,240,.9)';
+   ctx.beginPath();ctx.arc(0,-16.5,9,0,7);ctx.fill();}}
+ if(style==='chen'&&!up){ctx.fillStyle='#f4f0e6';ctx.beginPath();ctx.ellipse(0,-12,8,3.6,0,0,Math.PI);ctx.fill();
+  ctx.fillStyle='#e8a24a';ctx.beginPath();ctx.ellipse(0,-12.4,7,2.4,0,0,7);ctx.fill();
+  ctx.strokeStyle='rgba(230,245,255,.65)';ctx.lineWidth=1.4;
+  for(const k of[-3.5,0,3.5]){ctx.beginPath();ctx.moveTo(k,-15);
+   ctx.quadraticCurveTo(k+Math.sin(time*3+k)*2,-20,k,-24);ctx.stroke();}}
+ if(style==='sora'&&!up){ctx.save();ctx.translate(1,-13);ctx.rotate(-.62);
+  ctx.fillStyle='#a86a38';ctx.beginPath();ctx.ellipse(0,0,9.5,7.5,0,0,7);ctx.fill();
+  ctx.fillStyle='#7a4a24';ctx.beginPath();ctx.ellipse(-2,0,6,5,0,0,7);ctx.fill();
+  ctx.fillStyle='#241a12';ctx.beginPath();ctx.arc(0,0,2.8,0,7);ctx.fill();
+  ctx.fillStyle='#4a3220';ctx.fillRect(6,-1.8,17,3.6);
+  ctx.strokeStyle='rgba(255,240,210,.8)';ctx.lineWidth=.8;
+  for(const k of[-1.2,0,1.2]){ctx.beginPath();ctx.moveTo(-8,k);ctx.lineTo(22,k);ctx.stroke();}
+  ctx.restore();
+  if(!mv){ctx.fillStyle='rgba(170,225,255,.9)';ctx.font='13px '+SERIF;ctx.textAlign='center';
+   ctx.fillText('♪',13,-34+Math.sin(time*2.6)*3);}}
+ if(style==='lin'&&!up){ctx.fillStyle='#e9e2d2';ctx.beginPath();ctx.roundRect(-8,-19,16,11,1.5);ctx.fill();
+  ctx.strokeStyle='#8a7a5c';ctx.lineWidth=1.2;ctx.strokeRect(-8,-19,16,11);
+  ctx.beginPath();ctx.moveTo(0,-19);ctx.lineTo(0,-8);ctx.stroke();
+  ctx.fillStyle='rgba(90,80,60,.8)';for(let i=0;i<3;i++){ctx.fillRect(-6.5,-16.5+i*3,5,1.1);ctx.fillRect(1.8,-16.5+i*3,5,1.1);}}
+ if(style==='yue'&&!up){ctx.fillStyle='#9a6a3e';ctx.beginPath();
+  ctx.moveTo(5,-9);ctx.lineTo(19,-9);ctx.lineTo(16.5,1);ctx.lineTo(7.5,1);ctx.closePath();ctx.fill();
+  ctx.strokeStyle='#6e4a28';ctx.lineWidth=1.6;
+  ctx.beginPath();ctx.arc(12,-9,6.5,Math.PI,0);ctx.stroke();
+  for(const[fx,fy,fc]of[[8,-11,'#ff8fab'],[12,-13,'#ffd166'],[16,-11,'#ff6b7a'],[10,-9.5,'#c8b6ff'],[14.5,-9.5,'#fff0f3']]){
+   ctx.fillStyle=fc;ctx.beginPath();ctx.arc(fx,fy+Math.sin(time*2.4+fx)*.7,2.7,0,7);ctx.fill();}}
+ if(isPlayer){ // flowing red scarf 围巾
+  ctx.fillStyle=RED;ctx.beginPath();ctx.roundRect(-7,shY-1,14,5,2.4);ctx.fill();
+  ctx.beginPath();const sx2=-dir*6,sy2=shY+3;
+  ctx.moveTo(sx2,sy2);
+  ctx.quadraticCurveTo(sx2-dir*(9+mv*7),sy2+6+Math.sin(time*4)*2.2,sx2-dir*(12+mv*9),sy2+15+Math.sin(time*4+1)*3);
+  ctx.quadraticCurveTo(sx2-dir*7,sy2+11,sx2-dir*2,sy2+5);ctx.closePath();ctx.fill();
+  ctx.fillStyle='rgba(255,180,190,.75)';ctx.fillRect(-7,shY-1,14,1.6);}
+ // head: natural oval, ~4.6 head-units tall overall
+ const hy2=-38,blink=(Math.sin(time*1.3+(ph||0)*3)>.985)?0:1;
+ ctx.fillStyle=S.skin;ctx.beginPath();ctx.ellipse(side?dir*1.2:0,hy2,7.2,8.4,0,0,7);ctx.fill();
+ ctx.fillStyle='rgba(255,170,160,.35)';
+ if(!up){ctx.beginPath();ctx.ellipse(-4.4,hy2+3.4,2.2,1.4,0,0,7);ctx.ellipse(4.4,hy2+3.4,2.2,1.4,0,0,7);ctx.fill();}
+ // hair by style
+ ctx.fillStyle=S.hair;
+ if(up){ctx.beginPath();ctx.ellipse(0,hy2-1,7.8,9.2,0,0,7);ctx.fill();
+  if(S.long){ctx.beginPath();ctx.moveTo(-7.4,hy2);ctx.quadraticCurveTo(-8.6,-14,-5.5,-8);
+   ctx.lineTo(5.5,-8);ctx.quadraticCurveTo(8.6,-14,7.4,hy2);ctx.closePath();ctx.fill();}}
+ else{ctx.beginPath();ctx.ellipse(0,hy2-3.4,7.7,6.2,0,Math.PI*.95,Math.PI*2.05);ctx.fill();
+  ctx.beginPath();ctx.moveTo(-7.6,hy2-3);ctx.quadraticCurveTo(0,hy2-9.5,7.6,hy2-3);
+  ctx.quadraticCurveTo(3.5,hy2-6.2,0,hy2-5.4);ctx.quadraticCurveTo(-4,hy2-6.4,-7.6,hy2-3);ctx.fill();
+  if(style==='lin'||style==='yue'||style==='mio'){const sway2=Math.sin(time*2.6+(ph||0))*1.6-sw*3;
+   ctx.beginPath();ctx.moveTo(-7.6,hy2-4);ctx.quadraticCurveTo(-9.4,-22,-7+sway2*.4,-13);
+   ctx.lineTo(-4.6,-13);ctx.quadraticCurveTo(-5.6,-24,-5,hy2-5);ctx.closePath();ctx.fill();
+   ctx.beginPath();ctx.moveTo(7.6,hy2-4);ctx.quadraticCurveTo(9.4,-22,7+sway2*.4,-13);
+   ctx.lineTo(4.6,-13);ctx.quadraticCurveTo(5.6,-24,5,hy2-5);ctx.closePath();ctx.fill();}}
+ if(isPlayer){ctx.beginPath();ctx.arc(0,hy2-9.6,3.6,0,7);ctx.fill(); // topknot 发髻
+  ctx.strokeStyle=GOLD;ctx.lineWidth=1.7;ctx.beginPath();ctx.moveTo(-6,hy2-11);ctx.lineTo(7,hy2-8.6);ctx.stroke();
+  ctx.fillStyle=RED;ctx.beginPath();ctx.arc(7,hy2-8.6,1.9,0,7);ctx.fill();}
+ if(style==='mio'){const sway2=Math.sin(time*3+(ph||0))*2-sw*4; // ponytail
+  ctx.beginPath();ctx.moveTo(-dir*5,hy2-8);
+  ctx.quadraticCurveTo(-dir*12+sway2,hy2+2,-dir*10+sway2,hy2+15);
+  ctx.quadraticCurveTo(-dir*5,hy2+8,-dir*3,hy2-4);ctx.closePath();ctx.fill();
+  ctx.fillStyle=RED;ctx.beginPath();ctx.arc(0,hy2-7.6,9,Math.PI*1.02,Math.PI*1.98);ctx.fill();
+  ctx.beginPath();ctx.ellipse(dir*8.6,hy2-7.4,5.4,1.9,dir*.14,0,7);ctx.fill();
+  ctx.fillStyle='#fff';ctx.font='bold 7px '+SERIF;ctx.textAlign='center';ctx.fillText('澪',0,hy2-8.6);}
+ if(style==='chen'){ctx.fillStyle=S.hair; // bald crown, grey sides + beard
+  ctx.beginPath();ctx.ellipse(-7,hy2-1,2.2,5,0,0,7);ctx.ellipse(7,hy2-1,2.2,5,0,0,7);ctx.fill();
+  if(!up){ctx.beginPath();ctx.moveTo(-4.6,hy2+4.6);ctx.quadraticCurveTo(0,hy2+13,4.6,hy2+4.6);
+   ctx.quadraticCurveTo(0,hy2+7.6,-4.6,hy2+4.6);ctx.fill();}}
+ if(style==='sora'){ctx.strokeStyle='#141c2c';ctx.lineWidth=3; // headphones
+  ctx.beginPath();ctx.arc(0,hy2-2,8.6,Math.PI*1.05,Math.PI*1.95);ctx.stroke();
+  ctx.fillStyle='#1d2c4a';ctx.beginPath();ctx.roundRect(-10.4,hy2-4,4.4,8,2);ctx.fill();
+  ctx.beginPath();ctx.roundRect(6,hy2-4,4.4,8,2);ctx.fill();
+  ctx.strokeStyle=CYAN;ctx.lineWidth=1.3;ctx.shadowColor=CYAN;ctx.shadowBlur=5;
+  ctx.beginPath();ctx.arc(-8.2,hy2,2.6,0,7);ctx.stroke();
+  ctx.beginPath();ctx.arc(8.2,hy2,2.6,0,7);ctx.stroke();ctx.shadowBlur=0;}
+ if(style==='rin'){ctx.fillStyle='#14604a';ctx.beginPath();ctx.arc(0,hy2-6.6,8.6,Math.PI,0);ctx.fill();
+  ctx.beginPath();ctx.ellipse(dir*9,hy2-6.4,5.6,2,dir*.12,0,7);ctx.fill();
+  ctx.fillStyle=GOLD;ctx.font='bold 7.5px '+SERIF;ctx.textAlign='center';ctx.fillText('速',0,hy2-7.6);}
+ if(style==='yue'){ctx.fillStyle=S.hair;ctx.beginPath();ctx.arc(0,hy2-9.8,4.4,0,7);ctx.fill();
+  ctx.strokeStyle=GOLD;ctx.lineWidth=1.7;ctx.beginPath();ctx.moveTo(-7.5,hy2-11.4);ctx.lineTo(8.5,hy2-8.4);ctx.stroke();
+  ctx.fillStyle='#ff8fab';ctx.beginPath();ctx.arc(8.5,hy2-8.4,2.4,0,7);ctx.fill();}
+ // face
+ if(!up){ctx.fillStyle='#1c1620';
+  if(side){ctx.beginPath();ctx.ellipse(dir*4.6,hy2+.6,1.15,blink?1.7:.3,0,0,7);ctx.fill();
+   ctx.fillStyle=S.skin;ctx.beginPath();ctx.ellipse(dir*7.4,hy2+2.6,1.5,1.1,0,0,7);ctx.fill();}
+  else{for(const s of[-1,1]){ctx.beginPath();ctx.ellipse(s*2.9,hy2+.6,1.15,blink?1.75:.3,0,0,7);ctx.fill();
+    ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(s*2.9-.4,hy2,0.42,0,7);ctx.fill();ctx.fillStyle='#1c1620';
+    ctx.strokeStyle='rgba(40,26,30,.75)';ctx.lineWidth=1.1;
+    ctx.beginPath();ctx.moveTo(s*1.6,hy2-2.6);ctx.quadraticCurveTo(s*2.9,hy2-3.4,s*4.3,hy2-2.7);ctx.stroke();}
+   ctx.strokeStyle='rgba(150,70,70,.85)';ctx.lineWidth=1.2;
+   ctx.beginPath();ctx.arc(0,hy2+4.4,1.9,.25,Math.PI-.25);ctx.stroke();}
+  if(style==='lin'){ctx.strokeStyle='rgba(220,230,255,.9)';ctx.lineWidth=1.3;
+   for(const s of[-1,1]){ctx.beginPath();ctx.arc(s*3,hy2+.7,3.1,0,7);ctx.stroke();}
+   ctx.beginPath();ctx.moveTo(-.2,hy2+.7);ctx.lineTo(.2,hy2+.7);ctx.stroke();
+   ctx.strokeStyle='rgba(140,225,255,.8)';ctx.beginPath();ctx.moveTo(-5.6,hy2-1);ctx.lineTo(-2.4,hy2+2.4);ctx.stroke();}}
+ // hair rim light
+ ctx.strokeStyle='rgba(140,225,255,.75)';ctx.lineWidth=1.5;ctx.shadowColor=CYAN;ctx.shadowBlur=5;
+ ctx.beginPath();ctx.arc(0,hy2-2.4,7.9,Math.PI*1.08,Math.PI*1.52);ctx.stroke();ctx.shadowBlur=0;
+ if(isPlayer){ // neon-rim oil-paper umbrella 油纸伞, tilt follows movement
+  const tilt=dir*(mv?.30:.15)+Math.sin(time*1.8)*.03,ux=dir*8,uy=-56;
+  ctx.save();ctx.translate(ux,uy);ctx.rotate(tilt);
+  ctx.strokeStyle='#8a6a4a';ctx.lineWidth=2.4;ctx.lineCap='round';
+  ctx.beginPath();ctx.moveTo(0,-7);ctx.lineTo(-dir*1.5,33);ctx.stroke();
+  const ug=ctx.createRadialGradient(0,-5,4,0,0,52);
+  ug.addColorStop(0,'rgba(242,249,255,.97)');ug.addColorStop(.68,'rgba(192,222,250,.93)');
+  ug.addColorStop(1,'rgba(138,188,240,.9)');
+  ctx.fillStyle=ug;ctx.beginPath();ctx.moveTo(-52,8);
+  ctx.quadraticCurveTo(0,-30,52,8);ctx.quadraticCurveTo(26,0,0,7);ctx.quadraticCurveTo(-26,0,-52,8);ctx.fill();
+  ctx.strokeStyle='rgba(90,130,180,.5)';ctx.lineWidth=1;
+  for(let i=-4;i<=4;i++){ctx.beginPath();ctx.moveTo(0,-13.5);
+   ctx.quadraticCurveTo(i*9,-6,i*13,7-Math.abs(i));ctx.stroke();}
+  ctx.fillStyle='rgba(255,120,140,.35)';
+  ctx.beginPath();ctx.ellipse(-24,-4,15,6,-.35,0,7);ctx.fill();
+  ctx.strokeStyle=RED;ctx.lineWidth=2.2;ctx.shadowColor=RED;ctx.shadowBlur=10;
+  ctx.beginPath();ctx.moveTo(-52,8);ctx.quadraticCurveTo(0,-16,52,8);ctx.stroke();ctx.shadowBlur=0;
+  ctx.fillStyle=RED;ctx.font='bold 15px '+SERIF;ctx.textAlign='center';ctx.fillText('江湖',0,1);
+  ctx.restore();
+  ctx.strokeStyle='rgba(160,220,255,.8)';ctx.lineWidth=1.5;
+  ctx.beginPath();ctx.ellipse(0,21,19+Math.sin(time*4)*2,7.5,0,0,7);ctx.stroke();}
+ ctx.restore();}
+function holoDragon(){ // 全息龙 hologram circling above the gate
+ const cx=gate.x,cy=gate.y-116,bobY=Math.sin(time*.9)*9;
+ const AW=story.dragonAwake; // after the true ending the hologram turns living gold and opens its eyes
+ ctx.save();ctx.translate(cx,cy+bobY);
+ glowPool(0,30,190,AW?'rgba(255,180,80,.45)':'rgba(95,216,255,.4)',.4);
+ // rotating holo rings
+ for(const[r,sp,col]of[[150,.25,CYAN],[118,-.4,RED]]){ctx.save();ctx.rotate(time*sp);
+  ctx.strokeStyle=col;ctx.globalAlpha=.5;ctx.lineWidth=2;ctx.setLineDash([16,11]);
+  ctx.beginPath();ctx.ellipse(0,26,r,r*.3,0,0,7);ctx.stroke();ctx.restore();}
+ ctx.globalAlpha=1;ctx.setLineDash([]);
+ // serpentine body
+ const pts=[];for(let i=0;i<=26;i++){const t=i/26;
+  pts.push([Math.cos(t*Math.PI*2.15+time*.55)*(152-t*54),Math.sin(t*Math.PI*2.15+time*.55)*40-t*30+Math.sin(time*2.2+i*.7)*3]);}
+ for(const[lw,col,a]of AW?[[21,'rgba(255,170,60,.22)',1],[11.5,'rgba(255,196,107,.55)',1],[4.6,'rgba(255,246,220,1)',1]]:[[21,'rgba(95,216,255,.22)',1],[11.5,'rgba(120,230,255,.55)',1],[4.6,'rgba(230,252,255,1)',1]]){
+  ctx.strokeStyle=col;ctx.lineWidth=lw;ctx.lineCap='round';ctx.globalAlpha=a;
+  ctx.beginPath();pts.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.stroke();}
+ ctx.globalAlpha=1;
+ // scales + dorsal fins
+ ctx.fillStyle=AW?'rgba(255,220,150,.85)':'rgba(160,240,255,.8)';
+ pts.forEach(([x,y],i)=>{if(i%2)return;ctx.beginPath();
+  ctx.moveTo(x,y-6);ctx.lineTo(x+5,y-15-Math.sin(time*3+i)*2.4);ctx.lineTo(x+10,y-5);ctx.closePath();ctx.fill();});
+ // head
+ const[hx,hy]=pts[0];ctx.save();ctx.translate(hx,hy);ctx.rotate(Math.sin(time*.55)*.3);ctx.scale(1.55,1.55);
+ ctx.fillStyle=AW?'rgba(255,238,200,.97)':'rgba(210,248,255,.95)';
+ ctx.beginPath();ctx.moveTo(-8,-9);ctx.lineTo(20,-4);ctx.lineTo(24,3);ctx.lineTo(8,9);ctx.lineTo(-10,7);ctx.closePath();ctx.fill();
+ ctx.strokeStyle=GOLD;ctx.lineWidth=2.6;ctx.shadowColor=GOLD;ctx.shadowBlur=8;
+ ctx.beginPath();ctx.moveTo(-4,-8);ctx.quadraticCurveTo(-16,-24,-26,-26);ctx.stroke();
+ ctx.beginPath();ctx.moveTo(2,-9);ctx.quadraticCurveTo(-6,-27,-15,-31);ctx.stroke();ctx.shadowBlur=0;
+ ctx.fillStyle=RED;ctx.shadowColor=RED;ctx.shadowBlur=12;
+ ctx.beginPath();ctx.arc(7,-3,3.4,0,7);ctx.fill();ctx.shadowBlur=0;
+ ctx.strokeStyle='rgba(255,255,255,.9)';ctx.lineWidth=1.6;
+ ctx.beginPath();ctx.moveTo(20,2);ctx.quadraticCurveTo(34,6,40,0);ctx.stroke();
+ ctx.restore();
+ // pearl
+ const px=Math.cos(time*.55+.5)*86,py=Math.sin(time*.55+.5)*26-38;
+ glowPool(px,py,36,'rgba(255,196,107,.8)',.75);
+ ctx.fillStyle='#fff3d0';ctx.beginPath();ctx.arc(px,py,7,0,7);ctx.fill();
+ ctx.fillStyle=RED;ctx.font='bold 13px '+SERIF;ctx.textAlign='center';ctx.fillText('珠',px,py+4.5);
+ ctx.restore();}
+
+function draw(){ctx.fillStyle='#070d18';ctx.fillRect(0,0,W,H);
+ ctx.save();ctx.translate(-cam.x,-cam.y);
+ ctx.drawImage(base,cam.x,cam.y,W,H,cam.x,cam.y,W,H);
+ // river shimmer + neon reflections on water
+ ctx.strokeStyle='rgba(140,205,255,.3)';ctx.lineWidth=1.6;
+ for(let i=0;i<22;i++){const y=1254+i*5;if(y<cam.y||y>cam.y+H)continue;
+  ctx.beginPath();for(let x=Math.max(0,cam.x);x<Math.min(1150,cam.x+W);x+=54)
+   ctx.lineTo(x,y+Math.sin(x*.02+time*1.5+i)*2.4);ctx.stroke();}
+ // puddle neon reflections (wet ground) + rain-splash ripples
+ for(const p of puddles){if(!inView(p.x,p.y,110))continue;
+  const sh=.5+Math.sin(time*2.4+p.ph)*.22;
+  ctx.save();ctx.globalAlpha=.2*sh+0.07;ctx.fillStyle=p.c;
+  ctx.beginPath();ctx.ellipse(p.x,p.y,p.rx*.82,p.ry*.8,0,0,7);ctx.fill();
+  ctx.globalAlpha=.5*sh;ctx.fillStyle='#eaf6ff';
+  ctx.beginPath();ctx.ellipse(p.x-p.rx*.25,p.y-1,p.rx*.34,2.2,0,0,7);ctx.fill();
+  // expanding ripple rings where raindrops strike the puddle
+  for(let k=0;k<2;k++){const rp=((time*.55+p.ph*.37+k*.5)%1);
+   ctx.globalAlpha=(1-rp)*.34;ctx.strokeStyle='#cfeaff';ctx.lineWidth=1.3;
+   ctx.beginPath();ctx.ellipse(p.x+(k? p.rx*.3:-p.rx*.28),p.y,p.rx*.42*rp+2,p.ry*.5*rp+1,0,0,7);ctx.stroke();}
+  ctx.restore();}
+ // river mist: slow fog banks drifting over the black water
+ for(let i=0;i<7;i++){const mx2=((i*197+time*(9+i*2))%(1150+360))-180,my2=1272+ (i%3)*38;
+  const mg=ctx.createRadialGradient(mx2,my2,4,mx2,my2,150);
+  mg.addColorStop(0,'rgba(170,215,250,.10)');mg.addColorStop(1,'rgba(170,215,250,0)');
+  ctx.fillStyle=mg;ctx.beginPath();ctx.ellipse(mx2,my2,150,26,0,0,7);ctx.fill();}
+ // building LED eave trim + neon signs + ground reflections
+ for(const b of buildings){if(!inView(b.x+b.w/2,b.y+b.h/2,Math.max(b.w,b.h)))continue;
+  const pulse=.72+Math.sin(time*2.1+b.ph)*.28;
+  ctx.save();ctx.globalAlpha=pulse;ctx.strokeStyle=b.led;ctx.lineWidth=2.2;
+  ctx.shadowColor=b.led;ctx.shadowBlur=10;
+  ctx.strokeRect(b.x+13,b.y+7-b.hgt*.3,b.w-26,b.h*.58);ctx.restore();
+  if(b.sign){const flick=(Math.sin(time*13+b.ph*7)>.965)?.35:1;
+   ctx.save();ctx.globalAlpha=flick;
+   if(b.vert){ // vertical calligraphy plaque 竖招牌
+    const sx=b.x+b.w-24,sy=b.y+16,sh2=b.sign.length*31+18;
+    glowPool(sx,sy+sh2/2,74,b.neon==='#ff4658'?'rgba(255,70,88,.5)':'rgba(110,200,255,.45)',.55);
+    ctx.fillStyle='rgba(8,12,24,.92)';ctx.beginPath();ctx.roundRect(sx-17,sy-8,34,sh2,5);ctx.fill();
+    ctx.strokeStyle=b.neon;ctx.lineWidth=1.8;ctx.shadowColor=b.neon;ctx.shadowBlur=13;ctx.stroke();
+    ctx.fillStyle='#fff6ea';ctx.font='bold 24px '+SERIF;ctx.textAlign='center';
+    [...b.sign].forEach((ch,i)=>ctx.fillText(ch,sx,sy+24+i*31));
+    // reflection streak on wet ground
+    const rg2=ctx.createLinearGradient(0,b.y+b.h,0,b.y+b.h+74);
+    rg2.addColorStop(0,b.neon);rg2.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.globalAlpha=.3*flick;ctx.fillStyle=rg2;
+    ctx.fillRect(sx-13+Math.sin(time*3+b.ph)*2,b.y+b.h+3,26,74);
+   }else{const sx=b.x+b.w/2,sy=b.y+b.h-13;
+    glowPool(sx,sy-6,b.w*.62,'rgba(110,200,255,.4)',.5);
+    ctx.shadowColor=b.neon;ctx.shadowBlur=16*pulse;ctx.fillStyle=b.neon;
+    ctx.font=b.zh?'bold 25px '+SERIF:'bold 19px '+SERIF;ctx.textAlign='center';
+    ctx.fillText(b.zh?b.sign.split('').join(' '):b.sign,sx,sy);
+    const rg2=ctx.createLinearGradient(0,b.y+b.h,0,b.y+b.h+58);
+    rg2.addColorStop(0,b.neon);rg2.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.globalAlpha=.26*flick;ctx.fillStyle=rg2;
+    ctx.fillRect(b.x+16,b.y+b.h+3,b.w-32,58);}
+   ctx.restore();}}
+ // stall hologram price tags + lantern glow
+ for(const s of stalls){if(!inView(s.x,s.y,130))continue;
+  glowPool(s.x,s.y+16,64,'rgba(255,190,110,.45)',.55);
+  const bob=Math.sin(time*2+s.ph)*3;
+  ctx.save();ctx.globalAlpha=.88;ctx.fillStyle='rgba(10,30,48,.82)';
+  ctx.beginPath();ctx.roundRect(s.x-30,s.y-46+bob,60,24,5);ctx.fill();
+  ctx.strokeStyle=CYAN;ctx.lineWidth=1.4;ctx.shadowColor=CYAN;ctx.shadowBlur=8;ctx.stroke();ctx.shadowBlur=0;
+  ctx.fillStyle='#d8f6ff';ctx.font='bold 15px '+SERIF;ctx.textAlign='center';
+  ctx.fillText(s.label,s.x,s.y-29+bob);
+  ctx.strokeStyle='rgba(95,216,255,.5)';ctx.beginPath();ctx.moveTo(s.x,s.y-22+bob);ctx.lineTo(s.x,s.y-14);ctx.stroke();
+  ctx.restore();
+  lantern(s.x-s.w/2+8,s.y+2,.62,true,s.ph);lantern(s.x+s.w/2-8,s.y+2,.62,s.c===CYAN,s.ph+2);}
+ // lantern strings across streets
+ for(const st of strings){if(!inView(st.x,st.y,190))continue;
+  const sag=26,a=st.v?[st.x-st.span/2,st.y]:[st.x,st.y-st.span/2],
+        b2=st.v?[st.x+st.span/2,st.y]:[st.x,st.y+st.span/2];
+  ctx.strokeStyle='rgba(190,215,250,.4)';ctx.lineWidth=1.4;ctx.beginPath();
+  ctx.moveTo(a[0],a[1]);ctx.quadraticCurveTo(st.x,st.y+sag*2,b2[0],b2[1]);ctx.stroke();
+  for(let i=0;i<st.n;i++){const t=(i+.5)/st.n;
+   const x=(1-t)*(1-t)*a[0]+2*(1-t)*t*st.x+t*t*b2[0];
+   const y=(1-t)*(1-t)*a[1]+2*(1-t)*t*(st.y+sag*2)+t*t*b2[1];
+   lantern(x,y+13,.78,st.red,st.ph+i*1.3);}}
+ // gate lanterns
+ if(inView(gate.x,gate.y,320)){for(const dx of[-168,-58,58,168])lantern(gate.x+dx,gate.y-16,1.05,true,dx);
+  lantern(gate.x-112,gate.y-30,.85,false,3);lantern(gate.x+112,gate.y-30,.85,false,5);
+  // wet-plaza mirror: smeared neon reflections of gate + dragon glow on stone
+  ctx.save();ctx.globalCompositeOperation='lighter';
+  for(const[dx,col]of[[-168,'255,70,88'],[-58,'255,120,90'],[58,'255,120,90'],[168,'255,70,88'],[0,'95,216,255']]){
+   const wob=Math.sin(time*3+dx)*2.4,rg3=ctx.createLinearGradient(0,gate.y+118,0,gate.y+268);
+   rg3.addColorStop(0,'rgba('+col+',.30)');rg3.addColorStop(1,'rgba('+col+',0)');
+   ctx.fillStyle=rg3;ctx.fillRect(gate.x+dx-9+wob,gate.y+118,18,150);}
+  ctx.restore();
+  holoDragon();}
+ // landmarks: seal-stamp markers 印章地标
+ for(const l of landmarks){if(!inView(l.x,l.y,150))continue;
+  const pu=1+Math.sin(time*2.4)*0.07;
+  if(l.name!=='Paifang Gate'){
+  glowPool(l.x,l.y-24,58,'rgba(255,196,107,.5)',.6);
+  ctx.save();ctx.translate(l.x,l.y-52);ctx.scale(pu,pu);ctx.rotate(-.04);
+  ctx.fillStyle=RED;ctx.shadowColor=RED;ctx.shadowBlur=16;
+  ctx.beginPath();ctx.roundRect(-17,-17,34,34,5);ctx.fill();ctx.shadowBlur=0;
+  ctx.strokeStyle='rgba(255,240,220,.9)';ctx.lineWidth=1.6;ctx.strokeRect(-13.5,-13.5,27,27);
+  ctx.fillStyle='#fff6ea';ctx.font='bold 21px '+SERIF;ctx.textAlign='center';ctx.fillText(l.icon,0,7.5);
+  ctx.restore();}
+  ctx.font='15px '+SERIF;const w2=ctx.measureText(l.name+' '+l.zh).width+20;
+  ctx.fillStyle='rgba(8,12,22,.78)';ctx.beginPath();ctx.roundRect(l.x-w2/2,l.y-30,w2,23,11);ctx.fill();
+  ctx.strokeStyle='rgba(255,196,107,.45)';ctx.lineWidth=1;ctx.stroke();
+  ctx.fillStyle='#e8f0ff';ctx.textAlign='center';ctx.fillText(l.name+' '+l.zh,l.x,l.y-14);
+  ctx.strokeStyle='rgba(255,196,107,.55)';ctx.beginPath();ctx.ellipse(l.x,l.y+15,36,13,0,0,7);ctx.stroke();}
+ // shards
+ for(const s of shards){if(s.got||!inView(s.x,s.y,80))continue;const bob=Math.sin(time*2.6+s.ph)*6;
+  glowPool(s.x,s.y+bob,44,'rgba(95,216,255,.55)',.7);
+  ctx.save();ctx.translate(s.x,s.y+bob);ctx.rotate(Math.sin(time*1.8+s.ph)*.22);
+  ctx.shadowColor='#8fe8ff';ctx.shadowBlur=20;ctx.fillStyle='#c8f4ff';
+  ctx.beginPath();ctx.moveTo(0,-18);ctx.lineTo(11,0);ctx.lineTo(0,18);ctx.lineTo(-11,0);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#5fc8ee';ctx.beginPath();ctx.moveTo(0,-18);ctx.lineTo(11,0);ctx.lineTo(0,0);ctx.closePath();ctx.fill();
+  ctx.shadowBlur=0;ctx.fillStyle='#0a2a44';ctx.font='bold 12px '+SERIF;ctx.textAlign='center';ctx.fillText('忆',0,4.5);
+  ctx.restore();}
+ // wish lanterns 许愿灯: stone-base ground lanterns, dark until the player lights them
+ for(const wsh of wishes){if(!inView(wsh.x,wsh.y,120))continue;
+  ctx.fillStyle='rgba(0,0,0,.5)';ctx.beginPath();ctx.ellipse(wsh.x,wsh.y+16,26,9,0,0,7);ctx.fill();
+  ctx.fillStyle='#232f49';ctx.beginPath();ctx.roundRect(wsh.x-17,wsh.y+8,34,9,3);ctx.fill();
+  if(wsh.lit){const fl=.85+Math.sin(time*3.4+wsh.ph)*.15;
+   glowPool(wsh.x,wsh.y-4,74,'rgba(255,170,90,.6)',.65*fl);
+   const wg2=ctx.createRadialGradient(wsh.x-3,wsh.y-10,2,wsh.x,wsh.y-4,17);
+   wg2.addColorStop(0,'#fff3d0');wg2.addColorStop(.55,'rgba(255,178,92,.95)');wg2.addColorStop(1,'rgba(214,92,44,.85)');
+   ctx.fillStyle=wg2;ctx.beginPath();ctx.roundRect(wsh.x-11,wsh.y-20,22,24,6);ctx.fill();
+   ctx.strokeStyle=GOLD;ctx.lineWidth=1.4;ctx.strokeRect(wsh.x-11,wsh.y-20,22,24);
+   ctx.fillStyle='#7a2410';ctx.font='bold 13px '+SERIF;ctx.textAlign='center';ctx.fillText('愿',wsh.x,wsh.y-2);}
+  else{ctx.fillStyle='rgba(16,24,42,.92)';ctx.beginPath();ctx.roundRect(wsh.x-11,wsh.y-20,22,24,6);ctx.fill();
+   ctx.strokeStyle='rgba(255,196,107,.55)';ctx.lineWidth=1.2;ctx.setLineDash([4,4]);
+   ctx.strokeRect(wsh.x-11,wsh.y-20,22,24);ctx.setLineDash([]);
+   ctx.fillStyle='rgba(255,214,150,.75)';ctx.font='bold 13px '+SERIF;ctx.textAlign='center';ctx.fillText('愿',wsh.x,wsh.y-2);
+   if(dist(player,wsh)<120){ctx.fillStyle=GOLD;ctx.font='bold 13.5px '+SERIF;
+    ctx.fillText(wsh.zh+'灯 · walk close to light 走近点亮',wsh.x,wsh.y-32);}}}
+ // street lamps with volumetric light cones (god-ray style)
+ for(const l of lamps){if(!inView(l.x,l.y,140))continue;
+  ctx.save();ctx.globalCompositeOperation='lighter';
+  const cone=ctx.createLinearGradient(0,l.y-6,0,l.y+118);
+  cone.addColorStop(0,'rgba(255,226,170,.20)');cone.addColorStop(1,'rgba(255,226,170,0)');
+  ctx.fillStyle=cone;ctx.beginPath();
+  ctx.moveTo(l.x-5,l.y-4);ctx.lineTo(l.x+5,l.y-4);
+  ctx.lineTo(l.x+52,l.y+118);ctx.lineTo(l.x-52,l.y+118);ctx.closePath();ctx.fill();
+  ctx.restore();
+  glowPool(l.x,l.y,68,'rgba(255,220,160,.4)',.75);
+  // elongated wet reflection under lamp
+  ctx.save();ctx.globalAlpha=.28;const lr=ctx.createLinearGradient(0,l.y,0,l.y+64);
+  lr.addColorStop(0,'rgba(255,226,170,.8)');lr.addColorStop(1,'rgba(255,226,170,0)');
+  ctx.fillStyle=lr;ctx.fillRect(l.x-3+Math.sin(time*3+l.x)*1.4,l.y+3,6,64);ctx.restore();
+  ctx.fillStyle='#ffe6b0';ctx.shadowColor='#ffd98a';ctx.shadowBlur=14;
+  ctx.beginPath();ctx.arc(l.x,l.y,3.4,0,7);ctx.fill();ctx.shadowBlur=0;}
+ // cars with wet-road light trails
+ for(const c of cars){const x=c.v?c.lane.x+c.lane.w/2+c.off:c.pos,y=c.v?c.pos:c.lane.y+c.lane.h/2+c.off;
+  if(!inView(x,y,130))continue;
+  ctx.save();ctx.translate(x,y);ctx.rotate(c.v?(c.sp>0?Math.PI/2:-Math.PI/2):(c.sp>0?0:Math.PI));
+  const hg=ctx.createRadialGradient(46,0,4,46,0,84);hg.addColorStop(0,'rgba(255,240,200,.42)');hg.addColorStop(1,'rgba(255,240,200,0)');
+  ctx.fillStyle=hg;ctx.beginPath();ctx.arc(46,0,84,0,7);ctx.fill();
+  const tg=ctx.createLinearGradient(-110,0,-26,0);tg.addColorStop(0,'rgba(255,70,88,0)');tg.addColorStop(1,'rgba(255,70,88,.4)');
+  ctx.fillStyle=tg;ctx.fillRect(-110,-9,84,18);
+  ctx.fillStyle='rgba(0,0,0,.5)';ctx.beginPath();ctx.roundRect(-25,-11,54,26,9);ctx.fill();
+  ctx.fillStyle=c.c;ctx.beginPath();ctx.roundRect(-27,-13,54,26,9);ctx.fill();
+  ctx.fillStyle='#16233a';ctx.beginPath();ctx.roundRect(-13,-10,26,20,6);ctx.fill();
+  ctx.fillStyle='#fff3c8';ctx.fillRect(24,-10,4,6);ctx.fillRect(24,4,4,6);
+  ctx.fillStyle='#ff6b7a';ctx.fillRect(-28,-10,3,6);ctx.fillRect(-28,4,3,6);ctx.restore();}
+ // npcs + player (y-sorted)
+ const actors=[...npcs.map(n=>({n,y:n.y})),{p:player,y:player.y}].sort((a,b)=>a.y-b.y);
+ for(const a of actors){if(a.p){person(player.x,player.y,player.c,player.dir,player.walk,true,'none','player',player.face,player.moving,0);continue;}
+  const n=a.n;person(n.x,n.y,n.c,n.dir,n.ph,false,n.hat,n.style,n.face||'down',n.moving,n.ph);
+  ctx.font='14px '+SERIF;ctx.textAlign='center';
+  const w2=ctx.measureText(n.name).width+18;
+  ctx.fillStyle='rgba(8,12,22,.78)';ctx.beginPath();ctx.roundRect(n.x-w2/2,n.y-84,w2,21,10);ctx.fill();
+  ctx.strokeStyle='rgba(255,196,107,.4)';ctx.lineWidth=1;ctx.stroke();
+  ctx.fillStyle='#f2f7ff';ctx.fillText(n.name,n.x,n.y-69);
+  if(dist(player,n)<78){ctx.fillStyle=GOLD;ctx.font='bold 15px '+SERIF;
+   ctx.fillText('[ E ] talk 交谈',n.x,n.y-94);}}
+ // sky lanterns 孔明灯
+ for(const s of sky){if(!inView(s.x,s.y,90))continue;
+  const bob=Math.sin(time*.8+s.ph)*7;
+  ctx.save();ctx.translate(s.x,s.y+bob);ctx.scale(s.s,s.s);
+  glowPool(0,0,52,'rgba(255,170,90,.55)',.7);
+  const g=ctx.createRadialGradient(0,2,2,0,0,17);
+  g.addColorStop(0,'#ffe9c4');g.addColorStop(.55,'rgba(255,170,90,.92)');g.addColorStop(1,'rgba(220,90,50,.75)');
+  ctx.fillStyle=g;ctx.beginPath();ctx.moveTo(-11,10);ctx.quadraticCurveTo(-14,-12,0,-15);
+  ctx.quadraticCurveTo(14,-12,11,10);ctx.quadraticCurveTo(0,14,-11,10);ctx.fill();
+  ctx.fillStyle='rgba(160,40,30,.9)';ctx.font='bold 11px '+SERIF;ctx.textAlign='center';ctx.fillText('愿',0,3);
+  ctx.restore();}
+ ctx.restore();
+ // ---- screen-space atmosphere ----
+ // drifting fog bands
+ for(let i=0;i<4;i++){const fy=((i*230+time*(7+i*3))%(H+240))-120;
+  const fg=ctx.createLinearGradient(0,fy-46,0,fy+46);
+  fg.addColorStop(0,'rgba(160,200,245,0)');fg.addColorStop(.5,'rgba(160,200,245,.055)');fg.addColorStop(1,'rgba(160,200,245,0)');
+  ctx.fillStyle=fg;ctx.fillRect(0,fy-46,W,92);}
+ // rain, two depths
+ if(rainOn){ctx.lineWidth=1;ctx.strokeStyle='rgba(170,210,255,.22)';ctx.beginPath();
+  for(let i=0;i<130;i++){const x=((i*173+time*520)%(W+120))-60,y=((i*271+time*830)%(H+80))-40;
+   ctx.moveTo(x,y);ctx.lineTo(x-5,y+16);}ctx.stroke();
+  ctx.lineWidth=1.5;ctx.strokeStyle='rgba(190,225,255,.4)';ctx.beginPath();
+  for(let i=0;i<90;i++){const x=((i*311+time*760)%(W+140))-70,y=((i*197+time*1150)%(H+90))-45;
+   ctx.moveTo(x,y);ctx.lineTo(x-8,y+27);}ctx.stroke();}
+ // foreground bokeh rain (depth of field, out-of-focus drops)
+ ctx.save();ctx.globalCompositeOperation='lighter';
+ for(let i=0;i<26;i++){const x=((i*389+time*90)%(W+160))-80,y=((i*257+time*150)%(H+160))-80;
+  const r=10+(i%5)*7,bg2=ctx.createRadialGradient(x,y,1,x,y,r);
+  bg2.addColorStop(0,'rgba(180,220,255,.10)');bg2.addColorStop(.8,'rgba(150,200,255,.04)');
+  bg2.addColorStop(1,'rgba(150,200,255,0)');
+  ctx.fillStyle=bg2;ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fill();}
+ ctx.restore();
+ // tilt-shift depth bands (top/bottom falloff)
+ for(const[yy,hh,flip]of[[0,120,1],[H-120,120,0]]){
+  const tg=ctx.createLinearGradient(0,yy,0,yy+hh);
+  tg.addColorStop(flip?0:1,'rgba(4,8,18,.42)');tg.addColorStop(flip?1:0,'rgba(4,8,18,0)');
+  ctx.fillStyle=tg;ctx.fillRect(0,yy,W,hh);}
+ // split-tone grade: teal shadows, crimson highlights (filmic)
+ ctx.fillStyle='rgba(40,110,160,.07)';ctx.fillRect(0,0,W,H);
+ ctx.save();ctx.globalCompositeOperation='overlay';
+ const st=ctx.createLinearGradient(0,0,W,H);
+ st.addColorStop(0,'rgba(30,90,140,.16)');st.addColorStop(.55,'rgba(0,0,0,0)');
+ st.addColorStop(1,'rgba(200,40,60,.10)');
+ ctx.fillStyle=st;ctx.fillRect(0,0,W,H);ctx.restore();
+ const vg=ctx.createRadialGradient(W/2,H/2,H*.34,W/2,H/2,H*.98);
+ vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(2,5,12,.66)');
+ ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);
+ ctx.save();ctx.globalAlpha=.5;ctx.fillStyle=ctx.createPattern(grain,'repeat');
+ ctx.translate(-(time*37%140),-(time*53%140));ctx.fillRect(0,0,W+140,H+140);ctx.restore();
+ if(state==='play'&&!mapOpen)drawHUD();
+ if(mapOpen)drawMap();
+ if(dialog)drawDialog();
+ if(state==='title')drawTitle();
+ if(state==='ending')drawEnding();
+ if(toastT>0&&toast){ctx.font='17px '+SERIF;ctx.textAlign='center';
+  const w2=ctx.measureText(toast).width+40;
+  ctx.fillStyle='rgba(8,14,26,.88)';ctx.beginPath();ctx.roundRect(W/2-w2/2,26,w2,37,18);ctx.fill();
+  ctx.strokeStyle='rgba(255,196,107,.55)';ctx.stroke();
+  ctx.fillStyle='#f2f7ff';ctx.fillText(toast,W/2,50);}}
+
+function drawEnding(){const t=endingKind==='true'; // 双结局结算屏: title, epitaph, run statistics
+ ctx.fillStyle=t?'rgba(12,9,4,.60)':'rgba(4,6,14,.72)';ctx.fillRect(0,0,W,H);
+ ctx.textAlign='center';
+ ctx.save();ctx.shadowColor=t?GOLD:CYAN;ctx.shadowBlur=30;
+ ctx.fillStyle=t?'#fff3d0':'#dfeaff';ctx.font='bold 52px '+SERIF;
+ ctx.fillText(t?'真 结 局 · 守 灯 人':'普 通 结 局 · 末 班 车',W/2,232);ctx.restore();
+ seal(W/2+262,212,44,t?'灯':'车');
+ ctx.fillStyle=t?'#ffd98a':'#9fc4ee';ctx.font='bold 21px '+SERIF;
+ ctx.fillText(t?"THE KEEPER'S WATCH":'THE LAST TRAIN',W/2,274);
+ ctx.fillStyle='#eef4ff';ctx.font='19px '+SERIF;
+ const L=t?['龙灯睁眼的那一刻，全城的灯都亮了一秒。沈砚的声音在雨里说：谢谢你，替我读完。',
+            '从此每个雨夜，牌坊上的龙都会睁开眼睛——因为守灯的人，换成了你。',
+            'The dragon opened its eyes, and every lamp in the city lit for one second. "Thank you for reading it all."',
+            'From now on, on every rainy night, the dragon wakes — because the keeper is you.']
+          :['你登上了开往十年前的末班车。窗外，龙灯依然睡着，信，还差最后几页。',
+            '车窗上的雨越下越大。广播说：下一站，灯节。——可是你知道，你下不了车了。',
+            'You boarded the train to ten years ago. Outside the window the dragon still sleeps; the letter is unfinished.',
+            'Perhaps, on some other rainy night, someone else will read it to the end.'];
+ L.forEach((s,li)=>ctx.fillText(s,W/2,332+li*32));
+ ctx.fillStyle='#b9cbe4';ctx.font='16px '+SERIF;
+ ctx.fillText('忆 shards '+shardsGot+'/12 · 印 landmarks '+found+'/8 · 愿 wish lanterns '+wishGot+'/5 · 递 deliveries '+delivery.done,W/2,332+L.length*32+18);
+ const pu=.65+Math.sin(time*3)*.35;
+ ctx.fillStyle='rgba(255,225,160,'+pu+')';ctx.font='bold 20px '+SERIF;
+ ctx.fillText('▶ ENTER / CLICK — 回到雨夜，自由漫游 back to the rain',W/2,332+L.length*32+60);}
+
+function seal(x,y,s,ch){ctx.save();ctx.translate(x,y);ctx.rotate(-.05);
+ ctx.fillStyle=RED;ctx.beginPath();ctx.roundRect(-s/2,-s/2,s,s,4);ctx.fill();
+ ctx.strokeStyle='rgba(255,240,220,.9)';ctx.lineWidth=1.4;ctx.strokeRect(-s/2+3.5,-s/2+3.5,s-7,s-7);
+ ctx.fillStyle='#fff6ea';ctx.font='bold '+(s*.58)+'px '+SERIF;ctx.textAlign='center';ctx.fillText(ch,0,s*.21);
+ ctx.restore();}
+function panel(x,y,w,h){ctx.fillStyle='rgba(7,13,25,.82)';ctx.beginPath();ctx.roundRect(x,y,w,h,14);ctx.fill();
+ ctx.strokeStyle='rgba(140,200,255,.4)';ctx.lineWidth=1.2;ctx.stroke();
+ ctx.strokeStyle='rgba(255,196,107,.28)';ctx.beginPath();ctx.roundRect(x+4,y+4,w-8,h-8,10);ctx.stroke();}
+function drawHUD(){const q=quests[qi];
+ panel(18,18,344,100);seal(46,46,30,'任');
+ ctx.textAlign='left';ctx.fillStyle='#8fd8ff';ctx.font='12.5px '+SERIF;ctx.fillText('◆ CURRENT QUEST · 当前任务',70,42);
+ ctx.fillStyle='#f2f7ff';ctx.font='bold 19px '+SERIF;ctx.fillText(q?q.title:'Free Roam — 霓虹江湖',70,68);
+ ctx.fillStyle='#b9cbe4';ctx.font='15px '+SERIF;
+ ctx.fillText(q?(q.type==='shards'?q.obj+'  '+shardsGot+' / '+q.need:q.type==='puzzle'?q.obj+'  '+puzzleStep+' / 5':q.obj):'Explore, collect, remember.',36,98);
+ panel(18,126,344,42);
+ ctx.fillStyle='#c8f4ff';ctx.font='15px '+SERIF;
+ ctx.fillText('◆ 忆 shards '+shardsGot+'/12   印 '+found+'/8   愿 wishes '+wishGot+'/5'+(delivery.done?'   递 deliveries '+delivery.done:''),36,153);
+ if(delivery.active){ctx.font='bold 16px '+SERIF;ctx.textAlign='center'; // delivery countdown banner
+  const ds='⏱ 送灯 Lantern delivery '+Math.ceil(delivery.t)+'s → '+delivery.name;
+  const dw=ctx.measureText(ds).width+38;
+  ctx.fillStyle='rgba(8,14,26,.88)';ctx.beginPath();ctx.roundRect(W/2-dw/2,68,dw,34,17);ctx.fill();
+  ctx.strokeStyle='rgba(255,196,107,.6)';ctx.lineWidth=1.2;ctx.stroke();
+  ctx.fillStyle=delivery.t<15?'#ff9aa8':'#ffe9bb';ctx.fillText(ds,W/2,91);ctx.textAlign='left';}
+ // minimap
+ const mx=W-224,my=18,mw=206,mh=158,sx=mw/WORLD.w,sy=mh/WORLD.h;
+ panel(mx-9,my-9,mw+18,mh+38);
+ for(const d of districts){ctx.fillStyle=d.c;ctx.fillRect(mx+d.x*sx,my+d.y*sy,d.w*sx,d.h*sy);}
+ ctx.fillStyle='rgba(255,70,88,.16)';ctx.fillRect(mx+1150*sx,my,1150*sx,950*sy);
+ ctx.strokeStyle='rgba(170,205,255,.35)';for(const r of roads){ctx.beginPath();
+  if(r.v){ctx.moveTo(mx+(r.x+r.w/2)*sx,my);ctx.lineTo(mx+(r.x+r.w/2)*sx,my+mh);}
+  else{ctx.moveTo(mx,my+(r.y+r.h/2)*sy);ctx.lineTo(mx+mw,my+(r.y+r.h/2)*sy);}ctx.stroke();}
+ for(const l of landmarks){ctx.fillStyle=l.seen?RED:'rgba(255,120,130,.45)';
+  ctx.fillRect(mx+l.x*sx-3,my+l.y*sy-3,6,6);}
+ if(qi>0)for(const s of shards)if(!s.got){ctx.fillStyle='#8fe8ff';
+  ctx.beginPath();ctx.arc(mx+s.x*sx,my+s.y*sy,2.6,0,7);ctx.fill();}
+ const tgt=delivery.active?{x:delivery.x,y:delivery.y}:(q&&(q.tx!==undefined)?q:(q&&q.type==='shards'?shards.find(s=>!s.got):null));
+ if(tgt){const tx=tgt.tx!==undefined?tgt.tx:tgt.x,ty=tgt.ty!==undefined?tgt.ty:tgt.y;
+  ctx.strokeStyle=PINK;ctx.lineWidth=2;ctx.beginPath();
+  ctx.arc(mx+tx*sx,my+ty*sy,7+Math.sin(time*5)*2,0,7);ctx.stroke();
+  const ang=Math.atan2(ty-player.y,tx-player.x);
+  ctx.save();ctx.translate(player.x-cam.x,player.y-cam.y);ctx.rotate(ang);
+  ctx.fillStyle='rgba(255,127,176,.92)';ctx.beginPath();
+  ctx.moveTo(50,0);ctx.lineTo(35,-8.5);ctx.lineTo(35,8.5);ctx.closePath();ctx.fill();ctx.restore();}
+ ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(mx+player.x*sx,my+player.y*sy,4.6,0,7);ctx.fill();
+ ctx.strokeStyle=CYAN;ctx.lineWidth=1.6;ctx.stroke();
+ ctx.fillStyle='#c4d6ee';ctx.font='13.5px '+SERIF;ctx.textAlign='center';
+ const dn=districts.find(d=>player.x>=d.x&&player.x<d.x+d.w&&player.y>=d.y&&player.y<d.y+d.h);
+ ctx.fillText((dn?dn.zh+' '+dn.name:'COLD CITY')+' · M',mx+mw/2,my+mh+21);
+ ctx.textAlign='left';ctx.fillStyle='rgba(205,225,250,.8)';ctx.font='14px '+SERIF;
+ ctx.fillText(HINT,20,H-18);
+ ctx.textAlign='right';ctx.fillStyle='rgba(255,170,180,.75)';
+ ctx.fillText('霓虹江湖 NEON DRIFT',W-20,H-18);}
+function drawMap(){ctx.fillStyle='rgba(4,8,16,.9)';ctx.fillRect(0,0,W,H);
+ const mx=190,my=64,mw=900,mh=590,sx=mw/WORLD.w,sy=mh/WORLD.h;
+ ctx.textAlign='center';ctx.fillStyle='#f2f7ff';ctx.font='bold 30px '+SERIF;
+ ctx.fillText('霓 虹 江 湖 · C O L D   C I T Y',W/2,46);seal(W/2+330,36,34,'图');
+ for(const d of districts){ctx.fillStyle=d.c;ctx.fillRect(mx+d.x*sx,my+d.y*sy,d.w*sx,d.h*sy);
+  ctx.strokeStyle='rgba(140,200,255,.32)';ctx.strokeRect(mx+d.x*sx,my+d.y*sy,d.w*sx,d.h*sy);
+  ctx.fillStyle='rgba(215,232,255,.9)';ctx.font='15px '+SERIF;
+  ctx.fillText(d.name+' '+d.zh,mx+(d.x+d.w/2)*sx,my+(d.y+36)*sy+8);}
+ ctx.fillStyle='rgba(255,70,88,.13)';ctx.fillRect(mx+1150*sx,my,1150*sx,950*sy);
+ ctx.strokeStyle='rgba(190,220,255,.5)';ctx.lineWidth=3;for(const r of roads){ctx.beginPath();
+  if(r.v){ctx.moveTo(mx+(r.x+r.w/2)*sx,my);ctx.lineTo(mx+(r.x+r.w/2)*sx,my+mh);}
+  else{ctx.moveTo(mx,my+(r.y+r.h/2)*sy);ctx.lineTo(mx+mw,my+(r.y+r.h/2)*sy);}ctx.stroke();}
+ ctx.lineWidth=1;
+ for(const l of landmarks){seal(mx+l.x*sx,my+l.y*sy,21,l.icon);
+  ctx.fillStyle='#e8f0ff';ctx.font='13px '+SERIF;ctx.fillText(l.name+' '+l.zh,mx+l.x*sx,my+l.y*sy+26);}
+ for(const n of npcs){ctx.fillStyle=n.c;ctx.beginPath();ctx.arc(mx+n.x*sx,my+n.y*sy,5,0,7);ctx.fill();
+  ctx.fillStyle='#dbe9ff';ctx.font='12px '+SERIF;ctx.fillText(n.name,mx+n.x*sx,my+n.y*sy-10);}
+ if(qi>0)for(const s of shards)if(!s.got){ctx.fillStyle='#8fe8ff';
+  ctx.beginPath();ctx.arc(mx+s.x*sx,my+s.y*sy,4,0,7);ctx.fill();}
+ for(const wsh of wishes){ctx.fillStyle=wsh.lit?GOLD:'rgba(255,196,107,.4)';
+  ctx.beginPath();ctx.arc(mx+wsh.x*sx,my+wsh.y*sy,3.6,0,7);ctx.fill();}
+ ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(mx+player.x*sx,my+player.y*sy,7,0,7);ctx.fill();
+ ctx.strokeStyle=PINK;ctx.lineWidth=2.4;ctx.stroke();
+ ctx.fillStyle='#b9cbe4';ctx.font='15px '+SERIF;
+ ctx.fillText('◆ shards 忆 '+shardsGot+'/12    印 landmarks '+found+'/8    愿 wish lanterns '+wishGot+'/5    递 deliveries '+delivery.done+'    ·    M / ESC close',W/2,H-16);}
+function drawDialog(){ctx.font='20px '+SERIF; // wrap first: panel height follows the text
+ const words=dialog.text.split(' '),dlines=[];let line='';
+ for(const w of words){if(ctx.measureText(line+w).width>760&&line){dlines.push(line);line='';}line+=w+' ';}
+ if(line)dlines.push(line);
+ const ch=dialog.choice?dialog.choice.length:0;
+ const textBot=96+(dlines.length-1)*29;
+ const h=Math.max(132,textBot+(ch?ch*40+22:34)),y0=H-40-h;
+ panel(190,y0,900,h);
+ ctx.strokeStyle='rgba(255,70,88,.55)';ctx.lineWidth=1.6;
+ ctx.beginPath();ctx.roundRect(190,y0,900,h,14);ctx.stroke();
+ seal(232,y0+66,34,'话');
+ ctx.textAlign='left';ctx.fillStyle='#ff9ec4';ctx.font='bold 20px '+SERIF;
+ ctx.fillText(dialog.name,262,y0+48);
+ ctx.fillStyle='#eef4ff';ctx.font='20px '+SERIF;
+ dlines.forEach((s,li)=>ctx.fillText(s,262,y0+84+li*29));
+ dialog.optRects=[];
+ if(ch){dialog.choice.forEach((o,oi)=>{const oy=y0+textBot+34+oi*40;
+   dialog.optRects.push({x:262,y:oy-25,w:770,h:33});
+   ctx.fillStyle='rgba(255,196,107,.13)';ctx.beginPath();ctx.roundRect(262,oy-25,770,33,8);ctx.fill();
+   ctx.strokeStyle='rgba(255,196,107,.65)';ctx.lineWidth=1.2;ctx.stroke();
+   ctx.fillStyle='#ffe9bb';ctx.font='bold 16.5px '+SERIF;
+   ctx.fillText((oi+1)+'.  '+o.label,278,oy-3);});
+  ctx.fillStyle='#8fa8c8';ctx.font='14px '+SERIF;ctx.textAlign='right';
+  ctx.fillText('press 1 / 2 or click · 按数字键或点选',1054,y0+h-12);}
+ else{ctx.fillStyle='#8fa8c8';ctx.font='14px '+SERIF;ctx.textAlign='right';
+  ctx.fillText(dialog.queue&&dialog.queue.length?'E / click · 继续 continue':'E / click to close',1054,y0+h-14);}}
+function drawTitle(){ctx.fillStyle='rgba(4,8,16,.5)';ctx.fillRect(0,0,W,H);
+ ctx.textAlign='center';
+ // vertical calligraphy columns
+ ctx.save();ctx.shadowColor=RED;ctx.shadowBlur=22;ctx.fillStyle='#ffe9e4';
+ ctx.font='bold 44px '+SERIF;
+ '江湖夜雨十年灯'.split('').forEach((ch,i)=>ctx.fillText(ch,116,120+i*54));
+ ctx.shadowColor=CYAN;ctx.fillStyle='#e2f4ff';
+ '霓虹深处有人家'.split('').forEach((ch,i)=>ctx.fillText(ch,W-116,120+i*54));
+ ctx.restore();
+ ctx.save();ctx.shadowColor=CYAN;ctx.shadowBlur=36;
+ ctx.fillStyle='#eaf4ff';ctx.font='bold 96px '+SERIF;ctx.fillText('NEON DRIFT',W/2,252);ctx.restore();
+ ctx.save();ctx.shadowColor=RED;ctx.shadowBlur=26;ctx.fillStyle='#fff0ea';
+ ctx.font='bold 54px '+SERIF;ctx.fillText('霓 虹 江 湖',W/2,326);ctx.restore();
+ seal(W/2+252,306,46,'印');
+ ctx.fillStyle='#c4d6ee';ctx.font='19px '+SERIF;
+ ctx.fillText('A guochao-cyberpunk open-world night walk — a vanished keeper, twelve lost memories, one sleeping dragon, one last train.',W/2,382);
+ ctx.fillText(HINT,W/2,414);
+ const pu=.65+Math.sin(time*3)*.35;
+ ctx.fillStyle=`rgba(255,225,160,${pu})`;ctx.font='bold 24px '+SERIF;
+ ctx.fillText(isTouch?'▶  TAP TO WALK INTO THE RAIN 点屏入江湖':'▶  PRESS ENTER / CLICK TO WALK INTO THE RAIN 入江湖',W/2,492);
+ ctx.fillStyle='rgba(165,190,225,.85)';ctx.font='15px '+SERIF;
+ ctx.fillText('branching story · two endings · lantern riddle · timed deliveries · quests · NPCs · landmarks · hologram dragon · rain · synth ambience',W/2,544);}
+// screenshot staging (?shot=cover|quest|map|dialog|title)
+const shot=new URLSearchParams(location.search).get('shot');
+if(shot){state='play';
+ if(shot==='cover'){player.x=1700;player.y=520;player.face='up';qi=0;landmarks[1].seen=true;found=1;
+  const m=npcs[0];m.x=m.hx=m.tx=1546;m.y=m.hy=m.ty=520;
+  const tang=npcs[npcs.length-1];tang.x=tang.hx=tang.tx=1872;tang.y=tang.hy=tang.ty=540;tang.face='down';}
+ if(shot==='quest'){player.x=1640;player.y=1540;qi=1;shardsGot=4;shards.slice(0,4).forEach(s=>s.got=true);found=4;landmarks.slice(0,3).forEach(l=>l.seen=true);landmarks[4].seen=true;}
+ if(shot==='map'){player.x=1700;player.y=1400;qi=5;shardsGot=9;shards.slice(0,9).forEach(s=>s.got=true);found=6;landmarks.slice(0,5).forEach(l=>l.seen=true);landmarks[6].seen=true;wishes.slice(0,3).forEach(w=>w.lit=true);wishGot=3;delivery.done=2;mapOpen=true;}
+ if(shot==='dialog'){player.x=1690;player.y=640;qi=0;
+  const mio=npcs[0];mio.x=1636;mio.y=606;
+  dialog={name:'Mio 澪 · street photographer',text:'I shoot the city when it rains. It looks honest then. 雨里的城市最诚实。 Follow the lanterns — twelve memory shards are waiting.'};}
+ if(shot==='title'){state='title';player.x=1700;player.y=672;}
+ if(shot==='hero'){player.x=1700;player.y=560;player.face='up';qi=0;window.__FT=4;
+  landmarks.forEach(l=>l.seen=true);found=1;
+  const pos=[[0,1548,566,'down'],[1,1552,678,'down'],[4,1856,678,'down']];
+  for(const[i,px,py,fc]of pos){const n=npcs[i];n.x=n.hx=n.tx=px;n.y=n.hy=n.ty=py;n.face=fc;n.t=9999;}
+  const tang=npcs[npcs.length-1];tang.x=tang.hx=tang.tx=1872;tang.y=tang.hy=tang.ty=540;tang.face='down';tang.t=9999;}
+ if(shot==='river'){player.x=545;player.y=1315;player.face='down';qi=1;window.__FT=3;
+  landmarks.forEach(l=>l.seen=true);found=3;
+  wishes.forEach(w=>w.lit=true);wishGot=wishes.length;}
+ if(shot==='finale'){player.x=2790;player.y=1322;player.face='down';qi=6;shardsGot=12;shards.forEach(s=>s.got=true);
+  wishes.forEach(w=>w.lit=true);wishGot=5;story.ember=true;story.wick=true;found=8;landmarks.forEach(l=>l.seen=true);
+  dialog={name:'沈砚 · 龙灯之声 Shen Yan, voice of the dragon',text:'信，读完了？十二片，一片不少。那么，替我做完那个选择：留下，灯芯就是你的，龙灯每个雨夜都会睁眼；离开，末班车会带你走，灯会继续睡。You read it all — twelve pages, none missing. Stay, and the wick is yours; the dragon wakes every rainy night. Go, and the last train takes you. Choose.',queue:[],choice:null,onClose:null};}
+ if(shot==='ending'){player.x=1700;player.y=560;player.face='up';qi=7;shardsGot=12;shards.forEach(s=>s.got=true);
+  wishes.forEach(w=>w.lit=true);wishGot=5;story.ember=true;story.dragonAwake=true;story.ending='true';endingKind='true';state='ending';
+  landmarks.forEach(l=>l.seen=true);found=8;delivery.done=3;window.__FT=4;
+  const pos=[[0,1548,566,'down'],[1,1552,678,'down'],[4,1856,678,'down']];
+  for(const[ni,px,py,fc]of pos){const n=npcs[ni];n.x=n.hx=n.tx=px;n.y=n.hy=n.ty=py;n.face=fc;n.t=9999;}}
+ cam.x=clamp(player.x-W/2,0,WORLD.w-W);cam.y=clamp(player.y-H/2,0,WORLD.h-H);}
+requestAnimationFrame(update);
+</script>
+</body></html>
