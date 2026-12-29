@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="zh"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>工具箱演示 · 霓虹点爆</title>
+<style>html,body{margin:0;padding:0;background:#0b0e1a;height:100%;overflow:hidden}canvas{display:block}</style>
+</head><body>
+<canvas id="cv"></canvas>
+<script>/* 喵丝猫游戏工具箱 v1 (2026-12-29)
+ * 单文件 Canvas 2D 游戏通用底层：开局适配、输入、主循环、状态机、碰撞、
+ * 粒子、打击感（震屏/停顿/缓动/挤压拉伸/残影）、程序化音效、种子随机、调试面板。
+ * 用法：把本文件内容内联进游戏 index.html 的 <script>，或开发时外链、打包时由 build.py 内联。
+ */
+'use strict';
+const G = (() => {
+  const kit = {};
+  let W = 720, H = 1280, canvas, ctx, scale = 1, offX = 0, offY = 0, dpr = 1;
+  kit.W = () => W; kit.H = () => H; kit.ctx = () => ctx; kit.canvas = () => canvas;
+
+  kit.boot = (cv, w = 720, h = 1280) => {
+    canvas = cv; W = w; H = h; ctx = cv.getContext('2d');
+    const fit = () => {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const aw = window.innerWidth, ah = window.innerHeight;
+      scale = Math.min(aw / W, ah / H);
+      cv.width = Math.round(W * scale * dpr); cv.height = Math.round(H * scale * dpr);
+      cv.style.width = Math.round(W * scale) + 'px'; cv.style.height = Math.round(H * scale) + 'px';
+      offX = (aw - W * scale) / 2; offY = (ah - H * scale) / 2;
+      cv.style.marginLeft = offX + 'px'; cv.style.marginTop = offY + 'px';
+    };
+    window.addEventListener('resize', fit); fit();
+    kit.input._bind(cv);
+    return kit;
+  };
+  kit._view = () => { ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0); };
+
+  /* ---------- 输入：统一指针（触屏/鼠标）+ 键盘，坐标为逻辑坐标 ---------- */
+  kit.input = {
+    x: 0, y: 0, down: false, pressed: false, released: false, keys: new Set(),
+    _bind(cv) {
+      const toLogic = (cx, cy) => {
+        const r = cv.getBoundingClientRect();
+        return { x: (cx - r.left) / scale, y: (cy - r.top) / scale };
+      };
+      const dn = (cx, cy) => { const p = toLogic(cx, cy); this.x = p.x; this.y = p.y; if (!this.down) this.pressed = true; this.down = true; SFX.unlock(); };
+      const mv = (cx, cy) => { const p = toLogic(cx, cy); this.x = p.x; this.y = p.y; };
+      const up = () => { if (this.down) this.released = true; this.down = false; };
+      cv.addEventListener('touchstart', e => { e.preventDefault(); const t = e.changedTouches[0]; dn(t.clientX, t.clientY); }, { passive: false });
+      cv.addEventListener('touchmove', e => { e.preventDefault(); const t = e.changedTouches[0]; mv(t.clientX, t.clientY); }, { passive: false });
+      cv.addEventListener('touchend', e => { e.preventDefault(); up(); }, { passive: false });
+      cv.addEventListener('mousedown', e => dn(e.clientX, e.clientY));
+      cv.addEventListener('mousemove', e => mv(e.clientX, e.clientY));
+      window.addEventListener('mouseup', up);
+      window.addEventListener('keydown', e => this.keys.add(e.code));
+      window.addEventListener('keyup', e => this.keys.delete(e.code));
+    },
+    _post() { this.pressed = false; this.released = false; },
+  };
+
+  /* ---------- 主循环：定步长更新 + 停顿/时标 ---------- */
+  kit.time = { scale: 1, _stop: 0, hitStop(s) { this._stop = Math.max(this._stop, s); } };
+  kit.run = (update, draw) => {
+    let last = performance.now(), acc = 0; const STEP = 1 / 60;
+    const frame = (now) => {
+      requestAnimationFrame(frame);
+      let dt = Math.min((now - last) / 1000, 0.1); last = now;
+      if (kit.time._stop > 0) { kit.time._stop -= dt; dt = 0; }
+      acc += dt * kit.time.scale;
+      while (acc >= STEP) { update(STEP); acc -= STEP; }
+      kit._view();
+      draw();
+      kit.input._post();
+      kit.debug._draw();
+    };
+    requestAnimationFrame(frame);
+  };
+
+  /* ---------- 场景状态机 ---------- */
+  kit.scenes = {}; kit.scene = null;
+  kit.addScene = (name, s) => { kit.scenes[name] = s; };
+  kit.go = (name) => { kit.scene = kit.scenes[name]; if (kit.scene && kit.scene.enter) kit.scene.enter(); };
+  kit.update = (dt) => { if (kit.scene && kit.scene.update) kit.scene.update(dt); };
+  kit.draw = () => { if (kit.scene && kit.scene.draw) kit.scene.draw(); };
+
+  /* ---------- 数学与随机 ---------- */
+  kit.clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+  kit.lerp = (a, b, t) => a + (b - a) * t;
+  kit.rand = (a = 1, b) => b === undefined ? Math.random() * a : a + Math.random() * (b - a);
+  kit.randi = (a, b) => Math.floor(kit.rand(a, b + 1));
+  kit.choice = (arr) => arr[Math.floor(Math.random() * arr.length)];
+  // 可复现随机（同种子同结果，方便调平衡）
+  kit.seeded = (seed) => { let s = seed >>> 0; return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
+  // 难度曲线：t 从 0..1 线性进程，返回缩放后的数值
+  kit.ramp = (t, from, to, ease) => kit.lerp(from, to, (ease || kit.E.outQuad)(kit.clamp(t, 0, 1)));
+
+  /* ---------- 缓动 ---------- */
+  kit.E = {
+    linear: t => t, inQuad: t => t * t, outQuad: t => 1 - (1 - t) * (1 - t),
+    inOut: t => t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2,
+    outBack: t => { const c = 1.70158; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); },
+    outBounce: t => { const n = 7.5625, d = 2.75; if (t < 1 / d) return n * t * t; if (t < 2 / d) return n * (t -= 1.5 / d) * t + .75; if (t < 2.5 / d) return n * (t -= 2.25 / d) * t + .9375; return n * (t -= 2.625 / d) * t + .984375; },
+  };
+
+  /* ---------- 碰撞 ---------- */
+  kit.hitAABB = (a, b) => Math.abs(a.x - b.x) < (a.w + b.w) / 2 && Math.abs(a.y - b.y) < (a.h + b.h) / 2; // 中心坐标制
+  kit.hitCircle = (a, b) => { const dx = a.x - b.x, dy = a.y - b.y, r = a.r + b.r; return dx * dx + dy * dy < r * r; };
+  kit.hitCircleRect = (c, r) => { const nx = kit.clamp(c.x, r.x - r.w / 2, r.x + r.w / 2), ny = kit.clamp(c.y, r.y - r.h / 2, r.y + r.h / 2); const dx = c.x - nx, dy = c.y - ny; return dx * dx + dy * dy < c.r * c.r; };
+  kit.pointIn = (px, py, r) => px >= r.x - r.w / 2 && px <= r.x + r.w / 2 && py >= r.y - r.h / 2 && py <= r.y + r.h / 2;
+
+  /* ---------- 粒子 ---------- */
+  kit.particles = {
+    list: [],
+    spawn(x, y, o = {}) {
+      const n = o.n || 12;
+      for (let i = 0; i < n; i++) {
+        const a = kit.rand(Math.PI * 2), sp = kit.rand(o.spMin || 60, o.spMax || 320);
+        this.list.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - (o.up || 0), life: 0, ttl: kit.rand(o.ttlMin || .3, o.ttlMax || .7), size: kit.rand(o.sMin || 3, o.sMax || 8), color: o.color || '#fff', grav: o.grav || 500, drag: o.drag || 0 });
+      }
+    },
+    burst(x, y, color, n) { this.spawn(x, y, { color, n: n || 16 }); },
+    update(dt) {
+      for (const p of this.list) { p.life += dt; p.vy += p.grav * dt; if (p.drag) { p.vx *= (1 - p.drag * dt); p.vy *= (1 - p.drag * dt); } p.x += p.vx * dt; p.y += p.vy * dt; }
+      this.list = this.list.filter(p => p.life < p.ttl);
+    },
+    draw() { for (const p of this.list) { const t = 1 - p.life / p.ttl; ctx.globalAlpha = t; ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x, p.y, p.size * t + .5, 0, 7); ctx.fill(); } ctx.globalAlpha = 1; },
+    clear() { this.list = []; },
+  };
+
+  /* ---------- 打击感：震屏 / 挤压拉伸 / 残影 ---------- */
+  kit.juice = {
+    _shake: 0, shake(m) { this._shake = Math.max(this._shake, m); },
+    apply() { if (this._shake > .2) { ctx.translate(kit.rand(-this._shake, this._shake), kit.rand(-this._shake, this._shake)); this._shake *= .86; } else this._shake = 0; },
+    // 画一个带挤压拉伸的圆/球：phase 0..1 为一次弹跳周期
+    squashCircle(x, y, r, phase, color) {
+      const s = Math.sin(phase * Math.PI), sx = 1 + .35 * s, sy = 1 - .3 * s;
+      ctx.save(); ctx.translate(x, y); ctx.scale(sx, sy); ctx.fillStyle = color; ctx.beginPath(); ctx.arc(0, 0, r, 0, 7); ctx.fill(); ctx.restore();
+    },
+    trail: [], // 残影：每帧 push {x,y,r,color}，自动淡出
+    pushTrail(x, y, r, color) { this.trail.push({ x, y, r, color, a: .35 }); if (this.trail.length > 40) this.trail.shift(); },
+    drawTrail() { for (const t of this.trail) { ctx.globalAlpha = t.a; ctx.fillStyle = t.color; ctx.beginPath(); ctx.arc(t.x, t.y, t.r, 0, 7); ctx.fill(); t.a *= .88; } ctx.globalAlpha = 1; this.trail = this.trail.filter(t => t.a > .02); },
+  };
+
+  /* ---------- 程序化音效（WebAudio 合成，无音频文件） ---------- */
+  const SFX = {
+    ac: null,
+    unlock() { if (!this.ac) { try { this.ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { } } if (this.ac && this.ac.state === 'suspended') this.ac.resume(); },
+    tone(f0, f1, dur, type, vol, delay = 0) {
+      if (!this.ac) return; const t0 = this.ac.currentTime + delay;
+      const o = this.ac.createOscillator(), g = this.ac.createGain();
+      o.type = type; o.frequency.setValueAtTime(f0, t0); o.frequency.exponentialRampToValueAtTime(Math.max(f1, 1), t0 + dur);
+      g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(.0001, t0 + dur);
+      o.connect(g).connect(this.ac.destination); o.start(t0); o.stop(t0 + dur + .02);
+    },
+    noise(dur, vol, delay = 0, freq = 1000) {
+      if (!this.ac) return; const t0 = this.ac.currentTime + delay;
+      const len = Math.max(1, (dur * this.ac.sampleRate) | 0), buf = this.ac.createBuffer(1, len, this.ac.sampleRate), d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+      const src = this.ac.createBufferSource(); src.buffer = buf;
+      const f = this.ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq;
+      const g = this.ac.createGain(); g.gain.value = vol;
+      src.connect(f).connect(g).connect(this.ac.destination); src.start(t0);
+    },
+    play(name) {
+      if (!this.ac) return;
+      switch (name) {
+        case 'click': this.tone(600, 300, .06, 'square', .12); break;
+        case 'jump': this.tone(300, 700, .15, 'square', .15); break;
+        case 'coin': this.tone(900, 900, .06, 'square', .15); this.tone(1400, 1400, .12, 'square', .15, .06); break;
+        case 'pop': this.tone(500, 900, .08, 'sine', .25); this.noise(.05, .1, 0, 2000); break;
+        case 'hit': this.noise(.12, .3, 0, 800); this.tone(160, 60, .12, 'triangle', .25); break;
+        case 'boom': this.noise(.4, .5, 0, 400); this.tone(120, 30, .4, 'sine', .4); break;
+        case 'fail': this.tone(400, 100, .35, 'sawtooth', .15); break;
+        case 'win': [523, 659, 784, 1046].forEach((f, i) => this.tone(f, f, .12, 'square', .14, i * .09)); break;
+      }
+    },
+  };
+  kit.sfx = SFX;
+
+  /* ---------- 调试图层（按需开） ---------- */
+  kit.debug = {
+    on: false, lines: [], _fps: 0, _n: 0, _t: 0,
+    log(s) { this.lines = [s]; },
+    _draw() {
+      if (!this.on) return;
+      this._n++; const now = performance.now(); if (now - this._t > 500) { this._fps = Math.round(this._n * 1000 / (now - this._t)); this._n = 0; this._t = now; }
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(0, 0, 300, 30 + this.lines.length * 22);
+      ctx.fillStyle = '#7dff8a'; ctx.font = '16px monospace'; ctx.fillText('FPS ' + this._fps, 10, 20);
+      this.lines.forEach((s, i) => ctx.fillText(String(s), 10, 44 + i * 22));
+      ctx.restore();
+    },
+  };
+  return kit;
+})();
+</script>
+<script>/* 喵丝猫游戏工具箱 · 视觉层 v1（2026-12-29，设计规范出自设计部 GPT「墨方」）
+ * 依赖 miaosimao-gamekit.js（全局 G）。提供：两套主题参数、辉光线、材质面板、
+ * 五层背景（离屏缓存）、五层标题字、霓虹切角按钮、像素精灵与像素按钮、HUD 文字层级。
+ * 主题参数按 360×640 基准，S 为缩放（720×1280 时 S=2）。
+ */
+'use strict';
+G.vis = (() => {
+  const v = {};
+  v.NEON = {
+    S: 2, bg: '#080D19', bgGlow: '#203961', panelTop: '#243751', panelBottom: '#101A2C', panelBorder: '#40536C',
+    primary: '#24E5D2', secondary: '#818CF8', reward: '#FFCC66', danger: '#FF5277',
+    highlight: '#D7FFF8', text: '#E8FCFF', textSoft: '#A7B8CB', textMuted: '#8798B1', titleDeep: '#24BAAE', titleMid: '#9EFFF0',
+    gridSize: 24, gridAlpha: 0.07, glowOuter: 22, glowOuterAlpha: 0.18, glowInner: 8, glowInnerAlpha: 0.65,
+    cut: 8, radius: 10, margin: 20, btnTop: '#7CFFF0', btnBottom: '#20B7B2', btnText: '#082328',
+  };
+  v.PIXEL = {
+    S: 2, bg: '#171B2B', gameBg: '#202638', panel: '#303A52', outline: '#101421',
+    primary: '#63C7B2', primaryLight: '#A6E7D4', primaryDark: '#378D85',
+    reward: '#F0D38A', danger: '#EF7888', text: '#F4F1DE', textMuted: '#A5B1C6',
+    pixel: 4, depth: 4, titleSize: 44,
+  };
+  v.FONT = {
+    title: "'Arial Black','Microsoft YaHei','PingFang SC',system-ui,sans-serif",
+    body: "'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',system-ui,sans-serif",
+    num: "Consolas,Menlo,'Courier New',monospace",
+  };
+  let T = v.NEON;
+  v.use = (t) => { T = t; return T; };
+  v.theme = () => T;
+  const S = () => T.S || 2;
+
+  // 三层辉光线（霓虹）
+  v.glowLine = (x1, y1, x2, y2, color) => {
+    const c = G.ctx(), s = S();
+    c.save(); c.lineCap = 'round';
+    c.strokeStyle = color; c.globalAlpha = T.glowOuterAlpha; c.shadowColor = color; c.shadowBlur = T.glowOuter * s; c.lineWidth = 4 * s;
+    c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
+    c.globalAlpha = T.glowInnerAlpha; c.shadowBlur = T.glowInner * s; c.lineWidth = 2 * s;
+    c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
+    c.globalAlpha = 1; c.shadowBlur = 0; c.strokeStyle = T.highlight; c.lineWidth = .75 * s;
+    c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
+    c.restore();
+  };
+  // 辉光圆点（主体用）
+  v.glowDot = (x, y, r, color) => {
+    const c = G.ctx();
+    c.save(); c.globalAlpha = T.glowInnerAlpha; c.shadowColor = color; c.shadowBlur = T.glowInner * S(); c.fillStyle = color;
+    c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+    c.globalAlpha = .9; c.shadowBlur = 0; c.fillStyle = T.highlight;
+    c.beginPath(); c.arc(x, y, r * .45, 0, 7); c.fill(); c.restore();
+  };
+  // 材质面板（上亮下暗+顶高光+投影）
+  v.panel = (x, y, w, h) => {
+    const c = G.ctx(), s = S(), r = (T.radius || 10) * s;
+    c.save(); c.shadowColor = 'rgba(0,0,0,.35)'; c.shadowOffsetY = 5 * s; c.shadowBlur = 12 * s;
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, T.panelTop); g.addColorStop(1, T.panelBottom);
+    c.fillStyle = g; c.beginPath(); c.roundRect(x, y, w, h, r); c.fill();
+    c.shadowColor = 'transparent'; c.strokeStyle = T.panelBorder; c.lineWidth = s; c.stroke();
+    c.fillStyle = 'rgba(255,255,255,.18)'; c.fillRect(x + r, y + s, w - 2 * r, s);
+    c.restore();
+  };
+  // 五层背景：静态层离屏缓存，返回 {draw(), dust}
+  v.makeBackground = (theme) => {
+    const t = theme || T, W = G.W(), H = G.H(), s = t.S || 2;
+    const off = document.createElement('canvas'); off.width = W; off.height = H;
+    const c = off.getContext('2d');
+    c.fillStyle = t.bg; c.fillRect(0, 0, W, H);
+    const rg = c.createRadialGradient(W / 2, H * .38, 10, W / 2, H * .38, 230 * s);
+    rg.addColorStop(0, t.bgGlow); rg.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = rg; c.fillRect(0, 0, W, H);
+    if (t.gridSize) {
+      c.strokeStyle = '#ffffff'; c.globalAlpha = t.gridAlpha; c.lineWidth = .5 * s;
+      const gs = t.gridSize * s;
+      c.beginPath();
+      for (let x = 0; x <= W; x += gs) { c.moveTo(x, 0); c.lineTo(x, H); }
+      for (let y = 0; y <= H; y += gs) { c.moveTo(0, y); c.lineTo(W, y); }
+      c.stroke(); c.globalAlpha = 1;
+    }
+    const vg = c.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .35, W / 2, H / 2, Math.max(W, H) * .75);
+    vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.3)');
+    c.fillStyle = vg; c.fillRect(0, 0, W, H);
+    const dust = Array.from({ length: 26 }, () => ({ x: Math.random() * W, y: Math.random() * H, r: (.5 + Math.random()) * s, a: .08 + Math.random() * .22, vy: (3 + Math.random() * 5) * s }));
+    return {
+      draw(dt) {
+        const cc = G.ctx(); cc.drawImage(off, 0, 0);
+        for (const d of dust) { d.y -= d.vy * (dt || 0); if (d.y < -4) { d.y = H + 4; d.x = Math.random() * W; } cc.globalAlpha = d.a; cc.fillStyle = '#cfe8ff'; cc.beginPath(); cc.arc(d.x, d.y, d.r, 0, 7); cc.fill(); }
+        cc.globalAlpha = 1;
+      },
+    };
+  };
+  // 五层标题字（逐字绘制实现字距，兼容老浏览器）
+  v.drawTitle = (text, cx, y, sizePx, theme) => {
+    const t = theme || T, c = G.ctx(), s = S(), size = sizePx || 44 * s, spacing = 3 * s;
+    c.save(); c.textAlign = 'left'; c.textBaseline = 'middle';
+    c.font = '900 ' + size + 'px ' + v.FONT.title;
+    const widths = [...text].map(ch => c.measureText(ch).width);
+    const total = widths.reduce((a, b) => a + b, 0) + spacing * (text.length - 1);
+    let x = cx - total / 2;
+    const draw = (fn) => { let xx = x; [...text].forEach((ch, i) => { fn(ch, xx); xx += widths[i] + spacing; }); };
+    c.fillStyle = '#02050D'; draw((ch, xx) => c.fillText(ch, xx, y + 4 * s));
+    c.lineJoin = 'round'; c.strokeStyle = '#102B3C'; c.lineWidth = 5 * s; draw((ch, xx) => c.strokeText(ch, xx, y));
+    c.shadowColor = t.primary; c.shadowBlur = 16 * s; c.fillStyle = t.primary; draw((ch, xx) => c.fillText(ch, xx, y));
+    c.shadowBlur = 0;
+    const g = c.createLinearGradient(0, y - size / 2, 0, y + size / 2);
+    g.addColorStop(0, '#FFFFFF'); g.addColorStop(.45, t.titleMid || '#FFFFFF'); g.addColorStop(1, t.titleDeep || t.primary);
+    c.fillStyle = g; draw((ch, xx) => c.fillText(ch, xx, y));
+    c.restore();
+  };
+  // HUD 文字：英文小标签压数字上方，数字等宽
+  v.hudStat = (x, y, label, value, align = 'left') => {
+    const c = G.ctx(), s = S();
+    c.save(); c.textAlign = align; c.textBaseline = 'alphabetic';
+    c.fillStyle = T.textMuted; c.font = '600 ' + 11 * s + 'px ' + v.FONT.body; c.fillText(label, x, y);
+    c.fillStyle = T.text; c.font = '700 ' + 30 * s + 'px ' + v.FONT.num; c.fillText(String(value), x, y + 34 * s);
+    c.restore();
+  };
+  // 霓虹切角按钮（pressT 0..1 动画按下缩放）
+  v.neonButton = (x, y, w, h, label, pressT = 0) => {
+    const c = G.ctx(), s = S(), cut = (T.cut || 8) * s;
+    const sc = 1 - .04 * pressT, bw = w * sc, bh = h * sc, bx = x - bw / 2, by = y - bh / 2;
+    c.save();
+    const g = c.createLinearGradient(0, by, 0, by + bh); g.addColorStop(0, T.btnTop); g.addColorStop(1, T.btnBottom);
+    c.fillStyle = g; c.beginPath();
+    c.moveTo(bx + cut, by); c.lineTo(bx + bw - cut, by); c.lineTo(bx + bw, by + cut); c.lineTo(bx + bw, by + bh - cut);
+    c.lineTo(bx + bw - cut, by + bh); c.lineTo(bx + cut, by + bh); c.lineTo(bx, by + bh - cut); c.lineTo(bx, by + cut); c.closePath(); c.fill();
+    c.fillStyle = T.btnText; c.font = '700 ' + 18 * s + 'px ' + v.FONT.body; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(label, x, y + s); c.restore();
+    return { x, y, w, h };
+  };
+  // 像素精灵：字符串数组 + 色板
+  v.drawPixelSprite = (rows, palette, x, y, px) => {
+    const c = G.ctx();
+    rows.forEach((row, j) => { [...row].forEach((ch, i) => { const col = palette[ch]; if (!col) return; c.fillStyle = col; c.fillRect(x + i * px, y + j * px, px, px); }); });
+  };
+  // 像素按钮：硬阴影下沉，按下整体下移吃掉阴影
+  v.pixelButton = (x, y, w, h, label, pressed = false, theme) => {
+    const t = theme || v.PIXEL, c = G.ctx(), s = t.S || 2, d = t.depth * s, dy = pressed ? d : 0;
+    c.save();
+    c.fillStyle = t.outline; c.fillRect(x - w / 2, y - h / 2 + d, w, h);
+    c.fillStyle = t.primary; c.fillRect(x - w / 2, y - h / 2 + dy, w, h);
+    c.fillStyle = t.primaryLight; c.fillRect(x - w / 2 + 2 * s, y - h / 2 + dy + 2 * s, w - 4 * s, 4 * s * (t.depth / 4));
+    c.fillStyle = t.primaryDark; c.fillRect(x - w / 2 + 2 * s, y + h / 2 + dy - 6 * s, w - 4 * s, 4 * s * (t.depth / 4));
+    c.strokeStyle = t.outline; c.lineWidth = 2 * s; c.strokeRect(x - w / 2, y - h / 2 + dy, w, h);
+    c.fillStyle = '#171B2B'; c.font = '700 ' + 18 * s + 'px ' + v.FONT.num; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(label, x, y + dy + s); c.restore();
+    return { x, y, w, h };
+  };
+  return v;
+})();
+</script>
+<script>// 工具箱演示游戏《霓虹点爆》: 30秒内点爆升起的霓虹泡, 连点有连击, 炸弹别碰。
+// 演示: 状态机/输入/粒子/震屏/停顿/挤压拉伸/残影/程序化音效/难度曲线/调试面板 全部走工具箱。
+G.boot(document.getElementById('cv'), 720, 1280);
+const C = G.ctx();
+const BG = G.vis.makeBackground(G.vis.NEON);
+let orbs = [], score = 0, combo = 0, timeLeft = 30, spawnT = 0, over = false;
+const COLORS = ['#37e6ff', '#ff5da2', '#ffe14d', '#7dff8a', '#c792ff'];
+
+function spawnOrb(t) {
+  const bomb = Math.random() < 0.12;
+  orbs.push({
+    x: G.rand(70, 650), y: 1330, r: bomb ? 40 : G.rand(30, 52),
+    vy: G.ramp(t, 260, 520) * G.rand(.85, 1.15), bomb,
+    color: bomb ? '#ff4040' : G.choice(COLORS), ph: G.rand(6.28), dead: false,
+  });
+}
+G.addScene('play', {
+  enter() { orbs = []; score = 0; combo = 0; timeLeft = 30; spawnT = 0; over = false; G.particles.clear(); },
+  update(dt) {
+    if (over) return;
+    timeLeft -= dt; if (timeLeft <= 0) { timeLeft = 0; over = true; G.sfx.play('win'); return; }
+    spawnT -= dt;
+    const prog = 1 - timeLeft / 30;
+    if (spawnT <= 0) { spawnOrb(prog); spawnT = G.ramp(prog, .62, .3) * G.rand(.8, 1.2); }
+    const inp = G.input;
+    if (inp.pressed) {
+      let hit = false;
+      for (const o of orbs) {
+        if (!o.dead && G.hitCircle({ x: inp.x, y: inp.y, r: 8 }, o)) {
+          o.dead = true; hit = true;
+          if (o.bomb) { score = Math.max(0, score - 30); combo = 0; G.juice.shake(14); G.time.hitStop(.06); G.sfx.play('boom'); G.particles.spawn(o.x, o.y, { color: '#ff4040', n: 26, spMax: 460 }); }
+          else { combo++; score += 10 + Math.min(combo, 10); G.sfx.play('pop'); G.particles.burst(o.x, o.y, o.color, 16); }
+          break;
+        }
+      }
+      if (!hit) { combo = 0; G.sfx.play('click'); }
+    }
+    for (const o of orbs) { o.y -= o.vy * dt; o.ph += dt * 6; if (o.y < -70) { if (!o.bomb && !o.dead) combo = 0; o.dead = true; } }
+    orbs = orbs.filter(o => !o.dead);
+    G.particles.update(dt);
+    G.debug.log('orbs ' + orbs.length + ' particles ' + G.particles.list.length);
+  },
+  draw() {
+    BG.draw(1 / 60);
+    C.save(); G.juice.apply();
+    for (const o of orbs) {
+      if (o.bomb) { C.fillStyle = '#2b2b33'; C.beginPath(); C.arc(o.x, o.y, o.r, 0, 7); C.fill(); C.fillStyle = '#ff4040'; C.font = 'bold 44px sans-serif'; C.textAlign = 'center'; C.fillText('!', o.x, o.y + 15); }
+      else G.juice.squashCircle(o.x, o.y, o.r, (o.ph % 6.28) / 6.28, o.color);
+    }
+    G.particles.draw();
+    C.restore();
+    G.vis.hudStat(40, 52, 'SCORE', score, 'left');
+    G.vis.hudStat(680, 52, 'TIME', Math.ceil(timeLeft), 'right');
+    if (combo >= 3) { C.textAlign = 'center'; C.fillStyle = '#ffe14d'; C.font = 'bold 46px sans-serif'; C.fillText('连击 ×' + combo, 360, 118); }
+    if (over) {
+      C.fillStyle = 'rgba(0,0,0,.6)'; C.fillRect(0, 0, 720, 1280);
+      G.vis.drawTitle('霓虹点爆', 360, 480);
+      C.fillStyle = '#fff'; C.textAlign = 'center'; C.font = 'bold 64px sans-serif'; C.fillText('得分 ' + score, 360, 600);
+      C.font = '36px sans-serif'; C.fillText('点一下再来一局', 360, 670);
+      if (G.input.pressed) G.go('play');
+    }
+  },
+});
+G.go('play');
+G.run(G.update, G.draw);
+</script>
+</body></html>
