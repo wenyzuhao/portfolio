@@ -175,6 +175,35 @@ const G = (() => {
   };
   kit.sfx = SFX;
 
+  /* ---------- 程序化背景音乐（WebAudio 排程合成，无音频文件） ---------- */
+  kit.music = (() => {
+    const M = { playing: false, bpm: 138, step: 0, _timer: null, _next: 0 };
+    const N = m => 440 * Math.pow(2, (m - 69) / 12);
+    // A 小调霓虹循环：16 步进（八分音符网格），贝斯 + 琶音 + 踩镲
+    const BASS = [33, 0, 0, 33, 0, 0, 36, 0, 31, 0, 0, 31, 0, 0, 38, 36];
+    const ARP = [57, 60, 64, 69, 64, 60, 57, 60, 55, 60, 64, 67, 64, 60, 55, 60];
+    M.start = (bpm) => {
+      if (M.playing) return; SFX.unlock(); if (!SFX.ac) return;
+      if (bpm) M.bpm = bpm;
+      M.playing = true; M.step = 0; M._next = SFX.ac.currentTime + .08;
+      M._timer = setInterval(() => M._tick(), 40);
+    };
+    M.stop = () => { M.playing = false; if (M._timer) clearInterval(M._timer); M._timer = null; };
+    M._tick = () => {
+      if (!M.playing || !SFX.ac) return;
+      const spb = 60 / M.bpm / 2;
+      while (M._next < SFX.ac.currentTime + .14) {
+        const d = Math.max(0, M._next - SFX.ac.currentTime), s = M.step % 16;
+        if (BASS[s]) SFX.tone(N(BASS[s]), N(BASS[s]), .16, 'square', .055, d);
+        if (ARP[s]) SFX.tone(N(ARP[s] + 12), N(ARP[s] + 12), .1, 'triangle', .045, d);
+        if (s % 4 === 2) SFX.noise(.03, .03, d, 6000);
+        if (s % 8 === 0) SFX.noise(.09, .05, d, 900);
+        M._next += spb; M.step++;
+      }
+    };
+    return M;
+  })();
+
   /* ---------- 调试图层（按需开） ---------- */
   kit.debug = {
     on: false, lines: [], _fps: 0, _n: 0, _t: 0,
@@ -359,14 +388,15 @@ function spawnOrb(t) {
   });
 }
 G.addScene('play', {
-  enter() { orbs = []; score = 0; combo = 0; timeLeft = 30; spawnT = 0; over = false; G.particles.clear(); },
+  enter() { orbs = []; score = 0; combo = 0; timeLeft = 30; spawnT = 0; over = false; G.particles.clear(); G.music.stop(); },
   update(dt) {
     if (over) return;
-    timeLeft -= dt; if (timeLeft <= 0) { timeLeft = 0; over = true; G.sfx.play('win'); return; }
+    timeLeft -= dt; if (timeLeft <= 0) { timeLeft = 0; over = true; G.music.stop(); G.sfx.play('win'); return; }
     spawnT -= dt;
     const prog = 1 - timeLeft / 30;
     if (spawnT <= 0) { spawnOrb(prog); spawnT = G.ramp(prog, .62, .3) * G.rand(.8, 1.2); }
     const inp = G.input;
+    if (inp.pressed && !G.music.playing) G.music.start(138);
     if (inp.pressed) {
       let hit = false;
       for (const o of orbs) {
