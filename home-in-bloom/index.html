@@ -1,464 +1,1644 @@
 <!doctype html>
 <html lang="zh-CN">
+<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>种一条回家的路</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#102939">
+<title>种一条回家的路 · HOME IN BLOOM V2.1</title>
 <style>
-*{margin:0;touch-action:none;user-select:none;-webkit-user-select:none}
-body{height:100vh;height:100dvh;display:grid;place-items:center;background:#182239;overflow:hidden}
-canvas{width:min(100vw,57.6923vh);width:min(100vw,57.6923dvh);height:auto;display:block;box-shadow:0 0 70px #090e20;cursor:pointer}
+*{box-sizing:border-box;touch-action:none;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#102939}
+body{height:100dvh;display:grid;place-items:center;position:relative;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#surround{width:100%;height:100%;position:absolute;inset:0;image-rendering:pixelated;pointer-events:none}
+#game{position:relative;display:block;cursor:pointer;outline:none;box-shadow:0 0 65px #001b2fbb,0 0 0 2px #ffe7ac33}
 </style>
-<canvas id="game" width="720" height="1248" aria-label="种一条回家的路，点击或空格跳跃，空中再按播种"></canvas>
+</head>
+<body>
+<canvas id="surround" aria-hidden="true"></canvas>
+<canvas id="game" width="960" height="1664" tabindex="0" aria-label="种一条回家的路。点击或空格起跳，空中再点播种。方向键选菜单，回车确认，P 暂停，M 静音。"></canvas>
 <script>
-'use strict'
-const c=document.querySelector('canvas'),g=c.getContext('2d')
-g.scale(3,3)
-const {sin,cos,round,floor,min,max,abs,PI}=Math,clamp=(v,a,b)=>max(a,min(v,b))
-const ink='#48293a',wood='#87412a',red='#9E3E22',gold='#E8AD32',leaf='#4D8E34',blue='#2A4E85',cream='#fff4cf',sun='#ffe270',dark='#27344a'
-function R(x,y,w,h,k){g.fillStyle=k;g.fillRect(round(x),round(y),round(w),round(h))}
-function O(x,y,w,h,k){
- for(let i=-h;i<=h;i++){let n=round(w*Math.sqrt(1-(i/(h+.4))**2));R(x-n,y+i,2*n+1,1,k)}
-}
-function box(x,y,w,h,k,b=ink){
- for(let j=0;j<2;j++){
-  R(x+2,y,w-4,h,b);R(x,y+2,w,h-4,b);R(x+1,y+1,w-2,h-2,b)
-  x+=2;y+=2;w-=4;h-=4;b=k
- }
-}
-function T(s,x,y,z=10,k=cream,b=''){
- g.font='900 '+z+'px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC","Noto Sans CJK JP",sans-serif'
- g.textAlign='center';g.textBaseline='middle'
- if(b){g.fillStyle=b;g.fillText(s,x,y+1.5)}
- g.fillStyle=k;g.fillText(s,x,y)
-}
+'use strict';
+// HOME IN BLOOM · 2.1 | 240 × 416 design space. One fixed update per 1/120 s.
+const c=document.getElementById('game'),bg=document.getElementById('surround')
+let g=c.getContext('2d',{alpha:false})
+const {sin,cos,round,floor,ceil,abs,max,min,sqrt,PI}=Math,clamp=(x,a,b)=>min(max(x,a),b),TAU=PI*2
+const ink='#392638',wood='#884127',red='#9E3E22',gold='#E8AD32',leaf='#4D8E34',blue='#2A4E85',cream='#fff4cf',sun='#ffe270',dark='#172e40',mint='#93e6ad',sea='#235561'
+const H=416,W=240,dt=1/120,SPEED=80,JUMP=245,GRAVITY=540,STORAGE='home-in-bloom.v2.1'
 function rand(n){let r=sin(n*93.17+4)*43758;return r-floor(r)}
-// 每块草地的长度、高度、后方沟宽（单位为16像素）、荆棘、蜂蜜位置类型
-let edge=0
-const land=[
+const mod=(n,m)=>(n%m+m)%m
+function rng(seed){let t=seed|0;return ()=>{t=Math.imul(1664525,t)+1013904223|0;return (t>>>0)/4294967296}}
+function pad(n){return String(n).padStart(2,'0')}
+const roles=[['小满','雏菊草帽','把第一朵花，种在风里。'],['阿禾','莓红鸭舌帽','想赶在日落前翻过山。'],['青芽','薄荷小软帽','听，河对岸有风铃声。']]
+const titles=['春日篱笆路','溪上漂花','灯火归途'],levels=['第一关','第二关','第三关']
+const seasons=['春 · 篱笆路','夏 · 蜜果园','秋 · 金河谷','冬 · 灯会']
+let mode='title',clock=0,muted=false,level=0,who=0,cam=0,season=0,viewY=0
+function blank(){return {h:0,f:0,clear:false,trail:[],best:0}}
+let book=[blank(),blank(),blank()],local=true
+try{
+ const b=JSON.parse(localStorage.getItem(STORAGE))
+ if(b&&b.book?.length===3&&b.book.every(a=>Array.isArray(a.trail)&&Number.isFinite(a.h+a.f))){book=b.book;who=clamp(b.who|0,0,2);muted=!!b.m}
+}catch{local=false}
+function save(){try{localStorage.setItem(STORAGE,JSON.stringify({book,who,m:muted}));local=true}catch{local=false}}
+const specs=[
+ // width, height, gap (16 px), thorns, honey pattern, carrier
+ [
  [12,0,6,0,1],[9,0,3],[8,1,6,0,1],[9,1,3],[15,0,6,1,1],[8,0,7,0,1],[10,0,2],
  [11,0,4,0,2],[8,4,4],[14,2,6,1,1],[8,0,4,0,2],[9,4,4],[14,1,7,1,1],[9,0,3,0,2],[8,4,4],
  [11,0,10,0,3],[10,0,6,0,1],[14,1,10,1,3],[8,0,4,0,2],[9,4,5],[14,0,11,1,3],[13,0,0]
-].map(([w,h,d,s,j],i)=>{
- let a=edge,b=a+w*16,y=272-h*16
- edge=b+d*16
- return {i,a,b,y,d,thorn:s?b-108:0,hx:j?b+[0,40,52,96][j]:0,hy:y-[0,64,108,84][j||0]}
+],
+ [
+ [12,0,6,0,1],[10,0,11,0,4,'river'],[9,0,4,0,2],[10,4,3],[14,1,12,1,4,'river'],[9,1,7,0,1],
+ [10,0,3],[10,0,12,0,4,'river'],[14,0,6,1,1],[9,1,4],[9,0,4,0,2],[9,4,4],
+ [11,0,13,0,4,'river'],[15,0,10,1,3],[10,0,7,0,1],[11,0,12,0,4,'river'],[9,1,4],
+ [14,0,4,1,2],[9,4,3],[11,1,13,0,4,'river'],[11,0,10,0,3],[9,0,3],[14,0,14,1,4,'river'],[14,0,0]
+ ],
+ [
+ [12,0,6,0,1],[10,0,6,0,5,'lift'],[9,5,3],[11,2,7,0,1],[14,1,10,1,3],[9,0,6,0,5,'lift'],
+ [10,6,4],[10,3,4],[10,0,13,0,3,'chain'],[14,0,4,1,2],[9,4,4],[10,0,10,0,5,'lift'],
+ [9,5,3],[10,2,6,0,1],[14,1,13,1,3,'chain'],[9,1,10,0,5,'lift'],[9,6,4],[10,3,6,0,1],
+ [10,0,4,0,2],[9,4,4],[14,0,14,1,3,'chain'],[10,0,11,0,5,'lift'],[10,5,4],[10,2,7,0,1],
+ [10,0,13,0,3,'chain'],[14,0,12,1,5,'lift'],[14,5,0]
+ ]
+]
+const routes=specs.map((rows,n)=>{
+ let edge=0
+ const path=rows.map(([w,h,d,s,j=0,type='normal'],i)=>{
+  const a=edge,b=a+w*16,y=272-h*16
+  edge=b+d*16
+  return {i,a,b,y,d,type,thorn:s?b-108:0,hx:j?b+[0,40,52,96,115,42][j]:0,hy:y-[0,64,108,84,32,96][j],
+   refills:d<10||type==='river'?0:type==='chain'||(type==='lift'&&d>=11)?2:1}
+ })
+ return {path,end:edge-88,total:path.filter(l=>l.hx).length,marks:[[7,15,19],[6,13,20],[7,14,21]][n]}
 })
-const finish=edge-88,total=land.filter(l=>l.hx).length
-let mode='title',arrival=0,x,y,v,p,state,seed,bee,flowers,trail,dust,count,falls,time,wait,grace,clock=0,tick=0,cam,season,muted=false,ac
-function reset(){
- for(let l of land)l.got=false
- x=40;y=272;v=0;p=land[0];state='run';seed=1;bee=false
- flowers=[];trail=[];dust=[];count=falls=time=wait=grace=tick=0
+// Card numbers are stable. Absolute thresholds only count completed trips.
+const cards=[
+ ['篱边初晴',0,0],['午后的果篮',6,5],['金风过田埂',10,10],['雪落红屋顶',14,14],
+ ['春水来信',0,0],['青溪浮光',7,7],['晚霞摆渡',12,12],['月亮落进河里',16,16],
+ ['风筝与山丘',0,0],['萤火小径',8,8],['千灯入暮',13,14],['雪夜的约定',18,18],
+ ['走过四季',0,0],['树下的合影',24,24],['灯火可亲',38,38],['我们回家啦',48,48]
+]
+function stats(i){
+ let part=i<12?[book[i>>2]]:book
+ return {h:part.reduce((s,b)=>s+b.h,0),f:part.reduce((s,b)=>s+b.f,0),clear:part.every(b=>b.clear)}
 }
-reset()
-function tone(f,len=.1,vol=.045,delay=0,wave='sine',end=f){
- if(!ac||muted)return
- let o=ac.createOscillator(),a=ac.createGain(),t=ac.currentTime+delay
- o.type=wave;o.frequency.value=f;o.frequency.exponentialRampToValueAtTime(end,t+len)
- a.gain.setValueAtTime(.0001,t);a.gain.exponentialRampToValueAtTime(vol,t+.012)
- a.gain.exponentialRampToValueAtTime(.0001,t+len)
- o.connect(a);a.connect(ac.destination);o.start(t);o.stop(t+len+.01)
+function progress(i){
+ let a=stats(i),h=max(0,cards[i][1]-a.h),f=max(0,cards[i][2]-a.f)
+ return {h,f,clear:a.clear,ok:a.clear&&!h&&!f}
 }
-function music(){
- let n=floor(time/.25)
- if(n===tick)return
- tick=n
- let base=[196,146.83,164.81,130.81,196,123.47,130.81,146.83][(n>>3)%8]
- if(n%4===0)tone(base,.55,.024,0,'triangle')
- if(n%2)tone(base*[2,3,4,3][(n>>1)%4],.35,.014)
- let m=[0,7,9,14,12,0,9,7,4,0,7,9,2,0,0,7,12,16,14,9,7,0,4,0,5,9,7,4,2,0,0,0][(n>>1)%32]
- if(n%2===0&&m)tone(392*2**(m/12),.44,.019)
+function unlocked(){return cards.map((_,i)=>i).filter(i=>progress(i).ok)}
+const openLevel=n=>!n||book[n-1].clear
+let land,finish,total,x,y,v,p,state,seed,bee,flowers,trail,dust,count,falls,time,wait,grace,elapsed,arrival,here,aid,fresh=[],featured=0
+let picking=who,chosenLevel=0,albumPage=0,albumOrigin='title',showCard=0,buttons=[],focus=-1,pulse=0,tip='',tipEnd=0
+function setup(n){
+ level=n;const route=routes[n]
+ land=route.path;finish=route.end;total=route.total
+ for(const q of land)q.got=false
+ x=40;y=272;v=0;p=land[0];state='run';seed=1;bee=0;flowers=[];trail=[];dust=[];here=null
+ count=falls=time=wait=grace=elapsed=aid=season=cam=viewY=0
 }
+setup(0)
+function menu(m){mode=m;focus=-1;buttons=[];pulse=clock;tip='';arrange(m)}
+function start(n){who=picking;save();setup(n);menu('play');sfx('go')}
 function burst(a,b,k,n=12){
  for(let i=0;i<n;i++)dust.push({x:a,y:b,k,u:Math.random()*96-48,v:-15-Math.random()*80,t:.35+Math.random()*.32})
 }
 function jump(){
- state='air';v=-245;grace=0;burst(x,y,cream,5);tone(330,.19,.05,0,'triangle',880)
+ state='air';v=-JUMP;grace=0;burst(x,y,cream,5);sfx('jump')
 }
 function plant(){
  y=min(y,p.y+12);v=0;state='bloom';seed=0;grace=0
- let f={x,y,t:clock};flowers.push(f);trail.push(f)
- burst(x,y,sun,19);tone(440,.23);tone(660,.26,.05,.06);tone(880,.3,.04,.12)
- if(p.d>=10&&!bee&&x>=p.b-32){
-  bee=true;seed=1;f.bee=true;tone(1320,.32,.035,.22)
- }
+ let f=here={x,y,t:clock,ax:x,ay:y,kind:'still'}
+ if(p.type==='river'&&x>=p.b-32){f.kind='river';f.end=land[p.i+1].a-39;f.dur=max(.3,(f.end-x)/61)}
+ if(p.type==='lift'&&x>=p.b-32&&bee===0){f.kind='lift';f.to=land[p.i+1].y-6}
+ flowers.push(f);trail.push({x,y})
+ burst(x,y,sun,19);sfx('plant')
+ if(bee<p.refills&&x>=p.b-32){bee++;seed=1;f.bee=true;sfx('bee')}
 }
-function press(a=120,b=200){
- try{ac??=new (window.AudioContext||window.webkitAudioContext)();if(ac.state==='suspended')ac.resume()}catch{}
- if(b<46&&a>202){muted=!muted;tone(660);return}
- if(mode==='end'&&clock-arrival<1.1)return
- if(mode==='title'||mode==='end'){reset();mode='play';tone(523);return}
- if(mode==='pause'){mode='play';return}
- if(b<46&&a>164){mode='pause';return}
+function moveFlower(f){
+ const a=clock-f.t
+ if(f.kind==='river'){
+  let z=min(1,a/f.dur)
+  f.x=f.ax+(f.end-f.ax)*z;f.y=f.ay+(p.y-18-f.ay)*min(1,a*2)+2*sin(a*4)
+ }else if(f.kind==='lift'){
+  let z=a<1?(1-cos(a*PI))*.5:.5+.5*cos(max(0,a-1.1)*2.3)
+  f.y=f.ay+(f.to-f.ay)*z
+ }
+ x=f.x;y=f.y
+}
+function act(){
  if(wait>0||(!p.i&&state!=='lesson'&&!flowers.length)||!p.d)return
  if(state==='run'||state==='bloom'||grace>0)jump()
  else if(seed&&y<=p.y+35)plant()
 }
-c.onpointerdown=e=>{
- if(e.button!==0)return
- e.preventDefault()
- let r=c.getBoundingClientRect()
- press((e.clientX-r.left)*240/r.width,(e.clientY-r.top)*416/r.height)
+function miss(){falls++;wait=.58;burst(x,y,'#ff9566',20);sfx('miss')}
+function endTrip(){
+ arrival=clock;burst(x,y-28,sun,42)
+ let before=unlocked(),b=book[level]
+ b.h=max(count,b.h);b.f=max(trail.length,b.f);b.clear=true;b.best=b.best?min(b.best,time):time
+ // Record the latest planting coordinates, including recovered falls.
+ b.trail=trail.map(q=>[round(q.x*10)/10,round(q.y*10)/10])
+ fresh=unlocked().filter(i=>!before.includes(i))
+ featured=fresh.at(-1)??unlocked().filter(i=>i>>2===level).at(-1)
+ if(typeof printCache!=='undefined')printCache.clear();save();menu('arrival');sfx('home')
 }
-onkeydown=e=>{
- if(e.repeat)return
- if(['Space','ArrowUp','KeyW','Enter'].includes(e.code)){e.preventDefault();press()}
- if(e.code==='KeyM')press(220,24)
- if(['KeyP','Escape'].includes(e.code)&&['play','pause'].includes(mode))press(182,24)
- if(e.code==='KeyR'){reset();mode='title'}
-}
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&mode==='play')mode='pause'})
-function miss(){
- falls++;wait=.58;burst(x,y,'#ff9566',20);tone(280,.4,.065,0,'triangle',80)
-}
-function step(dt){
+function step(t){
  if(mode==='pause')return
- clock+=dt
- for(let q of dust){q.x+=q.u*dt;q.y+=q.v*dt;q.v+=190*dt;q.t-=dt}
- dust=dust.filter(q=>q.t>0)
+ clock+=t
+ for(let q of dust){q.x+=q.u*t;q.y+=q.v*t;q.v+=190*t;q.t-=t}
+ if(dust.length)dust=dust.filter(q=>q.t>0)
+ if(mode==='arrival'&&clock-arrival>1.15)menu('result')
  if(mode!=='play')return
+ elapsed+=t
  if(wait>0){
-  wait-=dt
+  wait-=t
   if(wait<=0){
-   x=p.a+24;y=p.y;state='run';seed=1;v=grace=0;bee=false
-   flowers=flowers.filter(f=>f.x<p.a)
+   x=p.a+24;y=p.y;state='run';seed=1;v=grace=0;bee=0;here=null
+   flowers=flowers.filter(f=>f.ax<p.a)
   }
   return
  }
  if(state==='lesson')return
- time+=dt;music()
- if(state==='bloom')return
- x+=80*dt
+ time+=t
+ if(state==='bloom')moveFlower(here)
+ else x+=SPEED*t
  if(state==='run'){
   if(!p.i&&x>=p.b-12)jump()
   else if(x>p.b+3){state='air';v=0;grace=.1}
  }
  if(state==='air'){
-  let old=y;grace-=dt;v+=540*dt;y+=v*dt
+  let old=y;grace-=t;v+=GRAVITY*t;y+=v*t
   if(!p.i&&x>=p.b+32&&seed&&!flowers.length){state='lesson';return}
   let l=land[p.i+1],q=l&&x>=l.a-4?l:p
   if(v>0&&x<=q.b+3&&old<=q.y+.1&&y>=q.y){
-   if(p!==q){p=q;bee=false}
+   if(p!==q){p=q;bee=0;here=null}
    state='run';seed=1;v=0;y=p.y;burst(x,y,cream,5)
   }else if(y>max(p.y+52,l?l.y+10:0)||(q!==p&&x>q.a+3&&y>q.y+5)){miss();return}
  }
  if(p.thorn&&abs(x-p.thorn)<14&&y>p.y-12){miss();return}
  if(p.hx&&!p.got&&abs(x-p.hx)<17&&abs(y-12-p.hy)<23){
-  p.got=true;count++;burst(p.hx,p.hy,sun);tone(988,.16);tone(1480,.32,.04,.08)
+  p.got=true;count++;burst(p.hx,p.hy,sun);sfx('jar')
  }
- if(x>=finish){
-  mode='end';arrival=clock;burst(x,y-28,sun,42)
-  ;[523,659,784,1047].forEach((n,i)=>tone(n,.55,.065,i*.13))
- }
+ let s=routes[level].marks.filter(i=>x>=land[i].a).length
+ if(season!==s){season=s;arrange('play')}
+ if(x>=finish)endTrip()
 }
-// 远景、农舍和四季
-const palettes=[
- ['#61c2e5','#fff1b9','#9ec9bb','#77b49b','#57957c','#b4d75e','#ffabb0','#ffe2ce'],
- ['#40acda','#ffeaaa','#8dbfc2','#62ab92','#448673','#d2ce50','#65a937','#afdc54'],
- ['#ec8c68','#ffe599','#cb9181','#ac7664','#845947',gold,'#cf572c','#ffac39'],
- [blue,'#e39998','#676590','#484f78','#303e62','#8096b3','#305373','#cedfe4']
+
+// New four-part score. Each row is an eight-bar tune in scale degrees,
+// zero sustains the previous beat. Notes are scheduled by the audio clock.
+const musicParts=[
+ {bpm:100,key:62,roots:[1,5,6,4,2,3,4,5],mel:[
+  3,0,5,6,0,5,2,0,  2,0,7,0,5,2,0,0,  3,5,6,0,8,0,6,5,   4,0,3,0,1,0,0,0,
+  2,3,0,4,6,0,4,2,  3,0,5,0,7,0,9,0,  8,0,6,5,4,0,6,0,   5,2,0,3,2,0,0,0]},
+ {bpm:118,key:62,roots:[4,1,2,5,6,3,4,5],mel:[
+  6,8,0,6,4,0,3,4,  5,0,3,1,0,5,8,0,  9,0,6,4,2,4,6,0,   7,9,0,7,5,0,2,0,
+  3,0,6,8,0,9,8,6,  7,0,5,3,5,0,3,0,  4,6,0,8,10,8,0,6,  5,0,7,9,0,5,2,3]},
+ {bpm:96,key:62,roots:[6,4,1,5,2,6,4,5],mel:[
+  8,0,0,7,6,0,3,0,  4,0,6,0,0,5,4,3,  1,0,3,5,0,0,8,0,   7,0,9,0,5,0,0,0,
+  6,0,4,0,2,3,4,0,  3,0,1,0,6,0,8,9,  10,0,8,0,6,0,4,3,  2,0,5,7,0,0,5,0]},
+ {bpm:88,key:64,roots:[1,3,4,5,6,2,5,1],mel:[
+  3,0,5,6,0,8,0,0,  7,0,5,0,3,0,0,5,  6,0,8,0,10,0,8,6,  9,0,0,7,5,0,0,0,
+  8,0,6,0,3,5,6,0,  4,0,6,8,9,0,6,0,  7,0,9,0,5,0,7,9,   8,0,0,5,3,0,1,0]}
 ]
-function cloud(x,y,s){
- for(let i=0;i<2;i++){
-  let k=i?'#fff7db':'#ffdba9'
-  for(let [a,b,w,h] of [[0,0,43,4],[5,-4,33,5],[10,-8,14,5],[15,-13,12,10],[18,-15,6,3],[26,-7,7,6],[47,1,6,2]])
-   R(x+a*s,y+b*s-i*3,w*s,h*s,k)
- }
-}
-function barn(x,y,night){
- R(x+10,y-57,8,24,red);R(x+9,y-58,10,4,ink)
- R(x-25,y-32,50,32,ink)
- for(let i=-24;i<24;i+=4){R(x+i,y-31,4,31,red);R(x+i,y-31,3,31,'#cd5736')}
- for(let i=0;i<23;i++){
-  R(x-31+i,y-31-i,63-2*i,2,ink)
-  R(x-30+i,y-32-i,61-2*i,1,i%4?'#763344':red)
-  R(x-24+i,y-30-i,49-2*i,1,'#c85332')
-  for(let j of [-1,1])R(x+j*(26-i)-1,y-32-i,3,2,cream)
- }
- R(x-4,y-42,9,9,cream);R(x-3,y-41,7,7,sun)
- R(x-8,y-22,16,22,cream);R(x-6,y-20,12,20,night?'#ffbd44':wood)
- for(let j of [-19,12]){
-  R(x+j-1,y-19,10,12,cream);R(x+j,y-18,8,10,night?sun:blue)
-  R(x+j+3,y-18,2,10,wood);R(x+j,y-14,8,1,wood)
- }
- if(night)for(let i=-12;i<=12;i++){
-  let h=y-30+round(4*cos(i*.36))
-  R(x+i*4,h,5,1,ink)
-  if(i%2===0){O(x+i*4,h+2,2,2,gold);R(x+i*4,h+1,2,2,cream)}
- }
-}
-function mill(x,y){
- for(let j=0;j<44;j++)R(x-8-j/8,y-44+j,16+j/4,1,j%7?'#ffe5af':'#ecc294')
- for(let j=0;j<13;j++)R(x-13+j,y-42-j,27-j*2,1,red)
- for(let i=0;i<4;i++){
-  let a=i*PI/2+clock*.5
-  for(let j=0;j<36;j++)for(let w=0;w<(j>11?6:2);w++)
-   R(x+j*cos(a)-w*sin(a),y-40+j*sin(a)+w*cos(a),2,2,w===0||j%7===0?wood:cream)
- }
- O(x,y-40,4,4,wood);O(x,y-40,2,2,gold)
-}
-function tree(x,y,P){
- R(x-3,y-45,7,45,wood);R(x-2,y-43,2,43,'#c6763f')
- for(let j=0;j<18;j++)for(let s of [-1,1])R(x+j*s,y-13-j,3,3,wood)
- for(let [a,b,r] of [[0,-51,18],[-13,-38,15],[13,-37,15],[0,-33,16]]){
-  O(x+a,y+b,r,r-3,season===0?'#c35f69':P[4])
-  O(x+a,y+b-4,r,r-4,P[6])
-  for(let i=0;i<9;i++){
-   let dx=a+(rand(i+b)-.5)*r*1.5,dy=b-4-rand(i-a)*10
-   O(x+dx,y+dy,5,3,P[7]);R(x+dx,y+dy+5,2,2,P[7])
+let ac,master,orchestra,nextBeat=0,beat=0,part=-1,song=-1
+function volume(){if(master)master.gain.setTargetAtTime(muted||document.hidden?0:mode==='pause'?.12:.81,ac.currentTime,.016)}
+function unlockAudio(){
+ try{
+  if(!ac){
+   ac=new (window.AudioContext||window.webkitAudioContext)()
+   master=ac.createGain();const limiter=ac.createDynamicsCompressor()
+   limiter.threshold.value=-10;limiter.ratio.value=4
+   master.connect(limiter);limiter.connect(ac.destination);volume();arrange(mode)
   }
-  if(season===1){O(x+a+4,y+b,3,3,'#d5342a');R(x+a+3,y+b-1,2,1,cream)}
+  if(ac.state==='suspended')ac.resume().catch(()=>{})
+ }catch{}
+}
+function arrange(m){
+ const newSong=m==='play'?season:m==='pause'?-1:m==='arrival'||m==='result'||(m==='album'&&albumOrigin==='result')?3:0
+ volume()
+ if(!ac||newSong===song&&orchestra)return
+ if(orchestra){
+  let tail=orchestra;tail.gain.setTargetAtTime(.0001,ac.currentTime,.13)
+  setTimeout(()=>tail.disconnect(),1400)
+ }
+ song=newSong;orchestra=ac.createGain();orchestra.connect(master)
+ orchestra.gain.value=.001;orchestra.gain.setTargetAtTime(1,ac.currentTime,.1)
+ nextBeat=ac.currentTime+.04;beat=0
+}
+function voice(hz,d,v,t,type='sine',end=hz,bus=master,atk=.012){
+ if(!ac||muted||!bus)return
+ const o=ac.createOscillator(),env=ac.createGain()
+ o.type=type;o.frequency.setValueAtTime(hz,t)
+ if(end!==hz)o.frequency.exponentialRampToValueAtTime(end,t+d)
+ env.gain.setValueAtTime(.00001,t);env.gain.linearRampToValueAtTime(v,t+atk)
+ env.gain.exponentialRampToValueAtTime(v*.38,t+d*.58)
+ env.gain.exponentialRampToValueAtTime(.00001,t+d)
+ o.connect(env);env.connect(bus);o.start(t);o.stop(t+d+.02)
+}
+function sfx(id){
+ if(!ac||muted)return
+ function fx(hz,d,v,delay=0,to=hz,type='sine'){voice(hz,d,v,ac.currentTime+.005+delay,type,to)}
+ if(id==='jump')fx(320,.17,.084,0,730,'triangle')
+ if(id==='miss')fx(290,.46,.10,0,80,'triangle')
+ let seq=({go:[392,587],plant:[493.88,739.99,987.77],bee:[1318.51,1479.98],jar:[987.77,1479.98],home:[329.63,493.88,659.25,830.61,987.77,1318.51],tap:[659.25]})[id]
+ if(seq)seq.forEach((f,i)=>fx(f,id==='home'?.68:.24,id==='tap'?.042:.073,(id==='bee'?.23:0)+i*(id==='home'?.13:.066)))
+}
+function pump(){
+ if(!ac||muted||document.hidden||song<0||ac.state!=='running')return
+ const a=musicParts[song],d=30/a.bpm
+ if(nextBeat<ac.currentTime-.04)nextBeat=ac.currentTime+.015
+ while(nextBeat<ac.currentTime+.12){
+  let j=beat%64,k=j%8,root=a.roots[j>>3],note=a.mel[j],t=nextBeat
+  let play=(degree,oct,loud,dur,wave='sine',delay=0,attack=.016)=>{
+   let m=a.key+12*(oct+floor((degree-1)/7))+[0,2,4,5,7,9,11][mod(degree-1,7)]
+   let f=440*2**((m-69)/12)
+   voice(f,dur*d,loud,t+delay,wave,f,orchestra,attack)
+  }
+  if(note){
+   let l=1;while(l<5&&!a.mel[(j+l)%64])l++
+   play(note,0,[.115,.126,.137,.15][song],l+.51,'triangle')
+   play(note,0,.065,l+.25)
+   play(note,1,song===3?.046:.021,1.11,'sine',.012)
+   if(song>=2)play(note,-1,.048,l+.6,'triangle',.04,.06)
+   if(song===3&&k%2===0)play(note,1,.031,2.4,'sine',d*.74)
+  }
+  if(k%4===0)play(root+(k===4?4:0),-2,.12,4,'triangle')
+  if((k%2||song===1||song===3))play(root+[0,2,4,7,4,2,7,4][k],-1,.058,1.8,song===1?'triangle':'sine')
+  if(k===0&&song!==0)for(let degree of [root,root+2,root+4])play(degree,-1,song===3?.062:.034,9,'sine',0,.20)
+  if(song===1&&k%2===0)voice(k%4?430:120,.105,.056,t,'sine',k%4?210:48,orchestra)
+  beat++;nextBeat+=d
  }
 }
-function world(){
- let P=palettes[season],night=season===3
- let sky=g.createLinearGradient(0,0,0,209)
- sky.addColorStop(0,P[0]);sky.addColorStop(1,P[1]);R(0,0,240,416,sky)
- let sx=177-22*season,sy=78+(season===2?30:0)
- for(let r=44;r>=20;r-=8)O(sx,sy,r,r,'#fff4bd22')
- O(sx,sy,16,16,cream)
- if(night){
-  for(let i=0;i<46;i++)R(rand(i)*240,rand(i+87)*147,1+i%2,1,cream)
- }else{
-  for(let i=0;i<6;i++)cloud(290-(i*117+cam*.1+clock*3)%370,61+i*17,i%2+1)
-  for(let i=0;i<3;i++)for(let j=-4;j<=4;j++)R(214-(clock*9+cam*.2)%260+i*11+j,120+i%2*7-abs(j)*sin(clock*4+i)*.65,1,1,blue)
- }
- for(let i=0;i<3;i++)for(let a=0;a<240;a+=3){
-  let u=a+floor(cam*(.1+i*.11)),b=156+i*23+sin(u*.029+i)*10+sin(u*.056)*5
-  R(a,b,3,130,P[i+2])
-  if(i)R(a,b-rand(floor(u/6))*10,3,15,P[i+2])
- }
- R(0,221,240,91,P[5])
- for(let j=0;j<7;j++)R(0,225+j*j,240,j%3+1,j%2?P[4]:'#ffffff47')
- let scroll=floor(cam*.43)
- for(let i=floor(scroll/148);i<=floor(scroll/148)+2;i++){
-  let a=i*148+44-scroll
-  if(i%2)barn(a,224,night)
-  else mill(a,222)
- }
- for(let i=0;i<100;i++)R((i*43+floor(cam*.53))%251*-1+244,234+rand(i)*38,5,2,i%2?P[4]:cream)
- for(let i=0;i<4;i++){
-  let a=315-(i*102+floor(cam*.72)+30)%408
-  tree(a,268+6*sin(i),P)
- }
- g.fillStyle=night?'#26314e42':'#fff2c423';g.fillRect(0,142,240,152)
- R(0,298,240,118,night?'#344670':'#4397af')
- for(let i=0;i<65;i++)R(240-(i*71+clock*8+cam*.8)%268,301+rand(i)*62,4+rand(i+5)*19,2,i%2?'#ffffff55':'#14366c52')
- for(let i=0;i<18;i++){
-  let a=246-(rand(i)*250+clock*9+cam*.7)%255,b=(rand(i+6)*295+clock*(8+i%7))%303
-  R(a+sin(b*.1)*6,b,season===3?2:3,2,['#ffd3cb',sun,'#ffbc4f',cream][season])
- }
+// Pixel studio. Sprites are drawn on an integer grid; the text layer is supersampled.
+function surface(w,h){let a=document.createElement('canvas');a.width=w;a.height=h;return a}
+function paint(a,fn,s=1){let old=g;g=a.getContext('2d');g.save();g.imageSmoothingEnabled=false;g.scale(s,s);fn();g.restore();g=old;return a}
+function at(x,y,s,fn){g.save();g.translate(round(x),round(y));g.scale(s,s);fn();g.restore()}
+function crop(x,y,w,h,fn){g.save();g.beginPath();g.rect(x,y,w,h);g.clip();fn();g.restore()}
+function fade(k,fn){g.save();g.globalAlpha*=k;fn();g.restore()}
+function R(x,y,w,h,k){g.fillStyle=k;g.fillRect(round(x),round(y),round(w),round(h))}
+function O(x,y,w,h,k){
+ h=round(h)
+ for(let i=-h;i<=h;i++){let n=round(w*sqrt(1-(i/(h+.3))**2));R(x-n,y+i,n*2+1,1,k)}
 }
-function daisy(x,y,r=2){
- R(x-1,y,2,13,'#335c33');R(x+1,y+6,4,2,leaf)
- for(let j=0;j<6;j++)O(x+cos(j*PI/3)*r*1.5,y+sin(j*PI/3)*r*1.5,r,r,r>2?sun:cream)
- O(x,y,r,r,r>2?wood:gold)
+function line(x,y,X,Y,k,w=1){
+ let n=ceil(max(abs(X-x),abs(Y-y),1))
+ for(let j=0;j<=n;j++)R(x+(X-x)*j/n,y+(Y-y)*j/n,w,w,k)
 }
-function ground(l){
- let a=l.a-cam,b=l.b-cam,h=l.y
- if(a>242||b<-4)return
- if(!l.d){
-  barn(finish-cam+8,h,true)
-  for(let j=0;j<12;j++){
-   let u=a+6+j*16,v=h-65+round(sin(j*.6)*6)
-   R(u,v,16,2,ink);O(u,v+4,4,4,'#ffe67855');O(u,v+4,2,2,x>l.a?sun:cream)
+function panel(x,y,w,h,k,r=3){
+ R(x+r,y,w-2*r,h,k);R(x,y+r,w,h-2*r,k)
+ if(r>1)R(x+1,y+1,w-2,h-2,k)
+ if(r>3)R(x+2,y,w-4,h,k)
+}
+function box(x,y,w,h,k,b=ink,r=3){
+ panel(x,y,w,h,b,r);panel(x+1,y+1,w-2,h-2,k,r-1)
+}
+function shade(w,y,h,...colors){
+ let grad=g.createLinearGradient(0,y,0,y+h)
+ colors.forEach((v,i)=>grad.addColorStop(i/(colors.length-1),v));R(0,y,w,h,grad)
+}
+function glow(x,y,r,k){
+ let grad=g.createRadialGradient(x,y,0,x,y,r)
+ grad.addColorStop(0,k);grad.addColorStop(1,k.slice(0,7)+'00');R(x-r,y-r,2*r,2*r,grad)
+}
+function star(x,y,s=2,k=cream){R(x-s,y,s*2+1,1,k);R(x,y-s,1,s*2+1,k);if(s>=3)R(x-1,y-1,3,3,k)}
+function heart(x,y,k='#e65544'){
+ for(let [a,b,w] of [[-3,-3,3],[1,-3,3],[-4,-2,9],[-4,-1,9],[-4,0,9],[-3,1,7],[-2,2,5],[-1,3,3],[0,4,1]])R(x+a,y+b,w,1,k)
+ R(x-2,y-2,2,1,'#fff6c2')
+}
+function sprig(x,y,dir=1,k='#427b3f'){
+ for(let j=0;j<9;j++){let h=round(sin(j*.365)*4)
+  R(x+j*dir,y-j*.68-h/2,1,h+1,'#244934');if(h>1)R(x+j*dir,y-j*.68-h/2,1,h-1,k)}
+ line(x,y,x+6*dir,y-5,'#b3ce55')
+}
+function floret(x,y,r=1,k=cream,m=gold){
+ for(let j=0;j<5;j++)O(x+cos(j*1.257-1.57)*r*1.65,y+sin(j*1.257-1.57)*r*1.65,r,r,k)
+ O(x,y,r,r,m)
+}
+function sunflower(x,y,r){
+ at(x,y,r,()=>{
+  for(let j=0;j<14;j++){
+   let a=j*TAU/14,u=cos(a)*8,v=sin(a)*8
+   O(u,v,3,3,'#913f20');O(u,v-1,2,3,j%2?'#ffae13':'#ffcf25');R(u-1,v-2,2,2,'#fff583')
   }
- }
- for(let u=a+9;u<b-18;u+=18)if(u<253&&u>-22){
-  if((l.i%3===0||l.i===0)&&l.d&&u<b-39){
-   R(u,h-13,19,5,wood);R(u,h-13,19,2,'#eaa763')
-   R(u,h-19,5,19,wood);R(u+1,h-18,3,17,'#ffc974')
-  }
-  if(rand(u+cam)>.55&&abs(u+cam-l.thorn)>20)daisy(u+5,h-12,l.i%4?2:3)
- }
- R(a,h,b-a,340-h,ink)
- for(let u=a;u<b;u+=16)if(u>=-16&&u<240){
-  for(let j=h+8;j<344;j+=16){
-   R(u,j,16,16,j<h+26?'#a35437':j<h+53?'#784032':'#573040')
-   for(let n=0;n<5;n++){
-    let k=u+cam+j+n*43
-    R(u+rand(k)*12,j+rand(k+8)*13,3,2,n%2?'#ffce733a':'#311e354d')
-   }
-  }
-  R(u,h,16,13,'#553629');R(u,h,16,10,'#285532')
-  R(u,h,16,7,leaf);R(u,h,16,3,season===3?'#f0faff':'#b9e955')
-  for(let j=0;j<4;j++){
-   let n=rand(u+cam+j)
-   R(u+j*4,h+3,3,3+n*5,leaf)
-   R(u+j*4,h-n*4,2,4,season===3?cream:'#91c73b')
-  }
- }
- R(a,h+5,2,330-h,ink);R(b-2,h+5,2,330-h,ink)
- if(l.d)for(let j=0;j<2;j++)for(let i=-3;i<=3;i++)R(b-19+j*6-abs(i),h+3+i,3,1,sun)
- if(l.thorn)for(let j=-1;j<=1;j++)for(let i=0;i<13;i++){
-  let w=floor(i/3),m=l.thorn-cam+j*8
-  R(m-w,h-13+i,w*2+1,1,ink);if(w)R(m-w+1,h-13+i,w,1,'#fc6042')
- }
- if(mode!=='title'&&l.hx&&!l.got)jar(l.hx-cam,l.hy+sin(clock*4)*2)
- if(l.d>=10&&!(p===l&&bee))bug(b+56+sin(clock*3)*6,h-43+cos(clock*4)*4)
+  O(0,0,7,7,'#ffb823');O(0,0,6,6,ink);O(0,-1,5,4,'#833b22')
+  for(let j=0;j<17;j++)R(sin(j*4)*sqrt(j),cos(j*4)*sqrt(j)-1,1,1,j%2?'#fab442':'#b96d23')
+ })
 }
 function jar(a,b){
- O(a,b,12,12,'#ffe88050');box(a-7,b-6,15,14,gold)
- R(a-4,b-4,9,3,sun);R(a-4,b-3,2,6,cream);R(a-6,b-9,13,4,wood);R(a-5,b-8,11,2,'#ff9761')
- R(a+9,b-9,1,5,cream);R(a+7,b-7,5,1,cream)
+ O(a,b,11,11,'#fff1a355')
+ panel(a-7,b-6,15,14,ink,3);panel(a-5,b-5,11,11,'#fc9520',2)
+ R(a-4,b-4,9,3,sun);R(a-4,b-3,2,6,'#ffffdf');R(a-4,b+4,9,1,'#ffcc47')
+ R(a-6,b-9,13,5,ink);R(a-5,b-8,11,2,'#db6737');R(a-5,b-8,7,1,'#ffe0a1')
+ R(a-1,b-2,4,4,cream);R(a,b-1,2,2,red);star(a+8,b-7,2)
 }
-function bug(a,b){
- for(let j of [-1,1])O(a+j*3,b-4,3,2+round(sin(clock*26)),cream)
- O(a,b,7,4,ink);O(a,b,6,3,sun);R(a-3,b-3,2,7,ink);R(a+1,b-3,2,7,ink);R(a+4,b-1,1,2,ink)
+function bug(x,y,face=1){
+ g.save();g.translate(round(x),round(y));g.scale(face,1)
+ for(let j of [-1,1]){O(-1+j*3,-4,3,3+round(sin(clock*27)),'#416278');O(-1+j*3,-5,2,2+round(sin(clock*27)),cream)}
+ O(0,0,7,4,ink);R(-8,0,3,1,ink);O(0,0,6,3,'#ffc12e')
+ R(-4,-3,2,7,ink);R(-1,-3,2,7,ink);R(4,-1,1,2,ink);R(2,1,2,1,'#fa7657');R(1,-3,4,1,sun)
+ g.restore()
 }
-function flower(a,b,t){
+function lantern(x,y,s=1){
+ at(x,y,s,()=>{
+  glow(0,0,17,'#ffb33896');R(-1,5,3,5,'#e5682d');R(0,6,1,5,sun)
+  panel(-6,-6,13,13,'#793338');panel(-5,-5,11,11,'#e95625');R(-3,-5,7,11,'#ffaf2d');R(-1,-5,3,11,'#fff28e')
+  for(let d of [-6,6]){R(-4,d,9,2,'#5a2c3d');R(-3,d,6,1,gold)}
+ })
+}
+function lightString(x,y,end,d=18,h=5){
+ let prev=y
+ for(let j=x;j<=end;j++){
+  let z=y+h*sin((j-x)*.052)
+  R(j,z,1,2,'#38273e')
+  if((j-x)%d===0){glow(j,z+4,10,'#ffc15d9c');R(j-1,z+2,3,4,gold);R(j-1,z+2,2,3,cream)}
+ }
+}
+function flower(a,b,t=-3,stop=350,kind='still'){
  let z=clamp((clock-t)*6,0,1)
- for(let j=b+8;j<348;j+=2){
-  let u=a+3*sin((j-b)*.062)
-  R(u-4,j,8,2,'#23593d');R(u-2,j,3,2,'#84bc32')
-  if((j-b)%32===16)for(let i=0;i<18;i++){
-   let s=((j-b)%64===16)?1:-1
-   R(u+s*i,j-i*.6,2,2+sin(i*.18)*10,leaf);R(u+s*i,j-i*.6,2,2,'#acd84a')
+ if(t>=0&&clock-t<.4){let zt=(clock-t)*2.5;for(let i=0;i<7;i++)star(a+cos(i*5.37)*(16+9*zt),b-3+sin(i*5.37)*(12+8*zt),zt<.6?2:1,sun)}
+ if(kind==='lift'){
+  for(let k of [-1,1]){line(a+14*k,b+3,a+18*k,b-20,wood);lantern(a+18*k,b-22)}
+ }
+ if(kind==='river'){O(a,stop,24,3,'#a4fff7');O(a,stop,20,2,'#398d78')}
+ for(let j=b+7;j<stop;j++){
+  let u=a+3*sin((j-b)*.063)
+  R(u-4,j,8,1,'#204e41');R(u-2,j,5,1,leaf);R(u-2,j,2,1,'#98c640')
+  if(round(j-b)%23===15)for(let i=0;i<19;i++){
+   let s=round(j-b)%46===15?1:-1,h=round(sin(i*.17)*6)
+   R(u+s*i,j-i*.6-h/2,1,2+h,'#234e32');R(u+s*i,j-i*.6-h/2,1,h,leaf);R(u+s*i,j-i*.6-h/2,1,1,'#a0cb38')
   }
  }
  for(let i=-3;i<=3;i++){
-  let u=a+i*6*z,h=b+6-abs(i)*1.5
-  O(u,h,5,8,wood);O(u,h-1,4,7,gold);O(u,h-3,3,5,sun)
+  let u=a+i*6*z,h=b+7-abs(i)*1.45
+  O(u,h,5,8,'#69323a');O(u,h-1,4,7,'#f69114');O(u,h-3,3,5,'#ffcc22');R(u-1,h-7,2,4,'#fff676')
  }
  O(a,b+2,14,5,ink);O(a,b+1,13,3,wood)
  for(let j=-10;j<12;j+=4)R(a+j,b,2,2,gold)
 }
-function hero(a,b,run){
- let f=run?round(sin(clock*19)*2):0
+// Character sprites. ids 3–4 appear only in the family portraits.
+function person(id,X,Y,scale=1,pose='still',face=1){
+ let running=pose==='run',air=pose==='air',front=pose==='front'||pose==='wave',wave=pose==='wave',adult=id>2
+ let f=running?round(sin(clock*19)*2):0,blink=pose!=='front'&&mod(clock+id*.4,3.6)>3.45
+ let hair=['#693522','#413042','#513552','#8d4031','#343049'][id],hat=[gold,'#d24937','#4ba991','#d4724a','#38526c'][id],cloth=[blue,'#35624d','#7752a3','#ac4945','#205c68'][id]
+ let shine=['#568cca','#6da047','#ae89cd','#e97a58','#468a83'][id],band=['#dc382d','#ebb135','#ffd05c','#d46541','#be843e'][id],scarf=['#e53426','#55bb78','#ffe08b','#ffb740','#ca4933'][id]
+ let skin=id===1||id===4?'#f9b87d':'#ffd299',skin2='#e88f61',capX=front?0:1
+ g.save();g.translate(round(X),round(Y));g.scale(scale*face,scale)
  for(let j of [-1,1]){
-  R(a-3+j*(4+f),b-6,6,6,ink);R(a-2+j*(4+f),b-4,5,2,red)
+  let u=j*(4+f)-2,h=air&&j<0?-3:0
+  R(u,h-7,5,6,ink);R(u+1,h-6,3,4,'#e9a760')
+  panel(u-1,h-4,7,5,ink,1);R(u,h-3,5,2,'#a14c2b');R(u+1,h-3,3,1,'#f2a25d')
  }
- b-=abs(f)*.6
- for(let i=0;i<14;i++)R(a-5-i,b-16+2*sin(i*.32+clock*8),1,4,'#e63523')
- box(a-8,b-16,16,13,blue);R(a-6,b-13,12,3,'#f95132');R(a-3,b-9,7,4,'#5793c6')
- box(a-11,b-27,22,15,ink);O(a-9,b-17,4,4,wood)
- R(a-5,b-23,14,9,'#ffca87');R(a-3,b-14,10,1,'#ffca87')
- R(a-6,b-22,3,3,wood);R(a,b-22,2,2,wood)
- if(clock%3<2.85){R(a-1,b-20,2,4,ink);R(a+6,b-20,2,4,ink)}
- R(a-4,b-17,3,2,'#ff8868');R(a+3,b-16,2,1,red)
- box(a-10,b-33,19,11,gold);R(a-7,b-31,12,3,sun);R(a-9,b-27,17,3,red)
- box(a-15,b-25,30,6,gold);R(a-12,b-24,24,2,sun)
- O(a-9,b-27,3,3,cream);O(a-9,b-27,1,1,gold)
- R(a+6,b-11,4,4,'#ffcc93')
+ g.translate(0,air?-1:-abs(f))
+ if(!adult&&pose!=='front'){
+  for(let i=0;i<16;i++){
+   let h=-17+2*sin(i*.32+clock*7)-i*(air?.3:.06)
+   R(-6-i,h,1,4,ink);R(-6-i,h,1,i>13?1:3,scarf);R(-6-i,h,1,1,id===0?'#ff8060':cream)
+  }
+ }
+ if(id===0||id===2||id===3)for(let j of [-1,1]){
+  if(!front&&j===1)continue
+  for(let i=0;i<(id===2?4:2);i++){
+   let xx=j*(9+i%2),yy=-19+i*3
+   O(xx,yy,3,3,ink);O(xx,yy,2,2,hair);R(xx-1,yy-1,2,1,'#b95b39')
+  }
+  R(j*10-1,id===2?-10:-16,4,2,scarf)
+ }
+ let d=adult?3:0
+ panel(-8,-17-d,17,14+d,ink,2);R(-6,-16-d,13,11+d,cloth);R(-6,-15-d,13,5,cream)
+ for(let j of [-1,1]){R(j*4-1,-14-d,3,8,shine);R(j*4,-10-d,1,2,sun)}
+ R(-4,-9-d,9,4+d,shine);R(-2,-8-d,5,2,cloth)
+ if(id===2||id===3){R(-8,-6,17,3,ink);R(-7,-7,15,2,shine);R(-7,-5,15,1,cream)}
+ for(let j of [-1,1]){
+  let high=(wave&&j===1)||air
+  let ax=j*(high?11:8),ay=high?-17-d:-9-d+(running?j*f:0)
+  line(6*j-2,-14-d,ax-2,ay,ink,5);line(6*j-1,-13-d,ax-1,ay,cream,3);O(ax,ay,2,2,ink);O(ax,ay,1,1,skin)
+ }
+ R(-7,-17-d,15,3,ink);R(-6,-16-d,13,2,scarf);R(-5,-16-d,6,1,id===0?'#ff7751':cream)
+ g.translate(0,-d)
+ panel(-11,-30,23,16,ink,4);panel(-10,-29,21,14,hair)
+ let a=front?0:2
+ panel(a-9,-26,18,11,skin2,2);panel(a-8,-25,16,10,skin,2)
+ R(a-6,-15,12,1,ink);R(a-5,-16,10,1,skin)
+ if(!front){R(-10,-22,4,4,skin2);R(-10,-22,3,3,skin);R(-7,-24,2,4,hair)}
+ for(let j of [-1,1]){
+  let xx=a+j*4-1
+  R(xx,-22,2,blink?1:4,ink);if(!blink){R(xx,-22,1,1,'#fff8e7');R(xx,-19,2,1,'#783528')}
+  R(xx+j*2-1,-18,4,2,'#ff896a');R(xx+j*2,-18,2,1,'#ffad83')
+ }
+ R(a-1,-17,3,1,red);R(a-1,-18,3,1,'#aa4938');R(a,-17,2,1,'#ff8266');R(a-6,-24,2,2,hair);R(a-4,-24,2,1,hair);R(a+3,-24,2,1,hair)
+ if(id===4){R(-3,-18,7,1,hair);R(-2,-17,5,1,hair);R(-1,-17,3,1,skin)}
+ for(let j=-9;j<9;j+=3){
+  let len=3+((j+id*3+20)%4)
+  R(j,-29,4,len,hair);R(j,-29,2,2,'#935039')
+ }
+ if(adult){
+  O(0,-29,9,3,hair);if(id===3){O(-9,-30,4,4,ink);O(-9,-30,3,3,hair);floret(-8,-29,1)}
+ }else if(id===0){
+  panel(-10,-36,21,11,ink,3);panel(-9,-35,19,10,'#db8d22',3)
+  R(-7,-34,14,5,'#ffd14c');R(-5,-35,11,2,'#fff198');R(-8,-32,4,1,sun);R(3,-32,2,1,cream)
+  R(-9,-30,19,3,red);R(-8,-30,16,2,scarf)
+  panel(-16,-28,33,5,ink,2);R(-14,-27,29,3,hat);R(-13,-27,27,1,'#fff296')
+  R(-12,-26,5,1,'#ffcf43');R(3,-26,6,1,'#ffcf43')
+  sprig(-9,-29,-1);floret(-9,-30,2,'#fffef1','#ef9c23')
+ }else{
+  panel(-11,-35,23,11,ink,3);panel(-10,-34,21,9,hat)
+  R(-7,-34,12,2,id===1?'#ff8550':'#89d8ad');R(-10,-29,21,2,band)
+  if(id===1){panel(-3,-28,19,4,ink,1);R(-2,-28,17,2,'#f15b3b');R(-2,-36,5,2,ink);R(4,-33,3,3,cream)}
+  else{panel(-13,-28,27,4,ink,1);R(-12,-28,25,2,'#94dcac');R(-2,-37,5,4,ink);O(0,-36,2,2,sun);floret(8,-30,1,cream)}
+ }
+ g.restore()
+}
+// The four daylight palettes run from zenith to horizon and back through the hills.
+const palettes=[
+ ['#399ede','#92e4fa','#fff3bb','#9eced3','#6fafb4','#39868b','#307560','#8fc54c','#d8ed78','#448741','#9b4a60','#de6c85','#ff9ca4','#ffd0bf','#fff3d6','#379eb6'],
+ ['#157fc0','#6cd3f4','#fcf5ba','#79c7d0','#54abb4','#288c8f','#207569','#9fc83d','#e1eb5b','#388040','#1b5a50','#297242','#5ca73e','#a5d94e','#ecfa87','#2aadd1'],
+ ['#7768aa','#ff9d81','#ffe597','#dc9390','#b67178','#905468','#804849','#e7a82e','#ffde72','#a85236','#793244','#bf3d32','#eb6524','#ffac32','#ffe284','#96618e'],
+ ['#12224d','#37589e','#ef98aa','#747db7','#545d9e','#39437c','#263960','#789ac2','#e9f9f7','#456992','#182646','#244776','#3c6699','#abcfe1','#fefaff','#2a5183']
+]
+function cloud(x,y,s,n=0){
+ at(x,y,s,()=>{
+  let p=n===3?['#4f5991','#5f73aa','#8390bb']:n===2?['#de7474','#ffa576','#ffe49c']:['#aeddf4','#ddf8ff','#fffeeb']
+  let cells=[[-26,0,10,2],[-15,-4,9,6],[-6,-9,10,9],[3,-12,9,11],[12,-6,8,6],[20,-3,6,5],[29,0,9,2]]
+  for(let [a,b,w,h] of cells)O(a,b,w,h,p[0])
+  R(-31,-1,65,4,p[0]);R(-21,3,33,2,p[0])
+  for(let [a,b,w,h] of cells){O(a,b-2,w,h,p[1]);O(a-1,b-4,w-1,max(1,h-2),p[2])}
+  R(-34,-3,72,3,p[2]);R(14,4,12,1,p[1]);R(-42,2,7,1,p[2])
+ })
+}
+function sky(n,w,h,shift=0,day=0,mx=.71,my=.38){
+ let P=palettes[n]
+ shade(w,0,h,P[0],P[1],P[2]);R(0,h,w,100,P[2])
+ if(n===3)for(let i=0;i<w*.48;i++){
+  let u=floor(rand(i+9)*w),v=floor(rand(i+125)*h*.86)
+  if(i%12===0)star(u,v,1+(sin(clock*2+i)>.6?1:0));else R(u,v,1,1,i%2?cream:'#aaaee7')
+ }
+ let a=w*mx,b=h*my
+ if(mx>0){
+  glow(a,b,53,n===3?'#8bdfff60':'#ffec8da6')
+  for(let s=18;s<28;s+=4)O(a,b,s,s,'#ffffcc21')
+  O(a,b,13,13,n===3?'#fff4c1':'#fffacb')
+  if(n===3){O(a+4,b-1,3,2,'#ffdc9c');O(a-5,b+5,2,2,'#ffe4a5')}
+ }
+ for(let j=0;j<6;j++){
+  let a=w+60-mod(shift*.1+day*(2+j%3)+j*105,w+120),b=h*(.18+.12*j)
+  if(n!==3||j>=4)cloud(a,b,[.65,.9,1.2,.55,1.3,.8][j],n)
+ }
+}
+function pine(x,y,h,k,top){
+ R(x-1,y-h,2,h,k)
+ for(let j=0;j<h;j+=2){
+  let w=floor((1+j*.26)*(j%8<4?1:.75))
+  R(x-w,y-h+j,w*2+1,2,k)
+  if(top&&j%8<5)R(x-w,y-h+j,w+1,1,top)
+ }
+}
+function hills(n,w,y,scroll=0,seed=0){
+ let P=palettes[n]
+ for(let j=0;j<3;j++){
+  let dx=floor(scroll*[.13,.21,.32][j]),k=P[3+j]
+  for(let a=0;a<w;a++){
+   let u=a+dx+seed*51+j*63,b=y+13*j+sin(u*.041)*9+sin(u*.077)*4+cos(u*.014)*11
+   if(j===0)b-=abs(sin(u*.061))*7+5
+   R(a,b,1,72,k)
+   if(!j){if(sin(u*.041)<-.44)R(a,b,1,1+rand(floor(u/3))*3,'#fffaf784')}
+   else if(u%5===0)pine(a,b+4,floor(rand(u)*12)+5,k,j===1?P[3]:null)
+   if(j===2&&u%12===0)O(a,b+9,9,6,P[6])
+  }
+ }
+}
+function field(n,w,y,scroll=0,seed=0,road=false){
+ let P=palettes[n],d=floor(scroll*.51)
+ R(0,y,w,130,P[7])
+ for(let u=0;u<w;u++){
+  let s=u+d+seed*38,v=y+3*sin(.045*s)+3*sin(.023*s)
+  R(u,v-4,1,11,P[7]);R(u,v-5,1,3,P[8]);R(u,y+19+sin(s*.033)*6,1,16,P[9])
+  R(u,y+23+sin(s*.033)*6,1,21,P[7])
+ }
+ for(let i=0;i<w*1.7;i++){
+  let a=mod(i*53-d,w+16)-8,b=y+3+rand(i+seed)*52
+  R(a,b,1+rand(i+3)*6,1,i%3?P[8]:P[9])
+ }
+ if(road)for(let i=0;i<68;i++){
+  let u=w*.52+sin(i*.12-1.7)*(.28*i+8),r=1+i*.37
+  R(u-r,i+y,2*r,1,n===3?'#9bc5e6':'#edba61')
+  R(u-r+2,i+y,2*r-2,1,n===3?'#e1f2fc':'#ffe698')
+ }
+}
+function barn(x,y,night=false,s=1,snow=night){
+ at(x,y,s,()=>{
+  let frame=night?'#e18a50':'#ffdfab',lit=night?'#ffdf54':'#487689'
+  R(11,-56,8,23,ink);R(12,-55,5,16,red);R(10,-58,10,3,ink);R(11,-58,8,2,cream)
+  R(-27,-30,55,31,ink)
+  for(let i=-25;i<26;i+=4){R(i,-29,4,28,night?'#773043':'#a63631');R(i,-29,3,28,night?'#ac4233':'#d85334')}
+  for(let j=0;j<25;j++){
+   R(-32+j,-27-j,65-j*2,2,ink);R(-30+j,-28-j,61-j*2,1,j%4?'#5c3040':red)
+   R(-24+j,-28-j,49-j*2,1,night?'#af4533':'#c9472b')
+   for(let i of [-1,1])R(i*(27-j)-1,-29-j,3,2,frame)
+   if(snow)for(let i of [-1,1])R(i*(31-j)-2,-31-j,5,3,'#eff6fe')
+  }
+  R(-26,-30,53,3,frame);R(-25,-26,51,1,red)
+  for(let i of [-25,23])R(i,-27,2,26,frame)
+  panel(-6,-42,13,11,ink);panel(-5,-41,11,9,frame);panel(-4,-40,9,7,lit)
+  R(0,-41,1,9,wood);R(-4,-37,9,1,wood)
+  R(-9,-23,19,23,frame);R(-7,-21,15,21,ink);R(-6,-20,13,20,night?'#fd9427':red)
+  if(!night){line(-6,-20,5,-2,cream,2);line(5,-20,-6,-2,cream,2);R(0,-21,1,21,frame)}
+  else{R(-5,-19,11,19,'#ffe172');R(-4,-18,6,18,'#fff3a4');glow(0,-11,20,'#ffbf4366')}
+  for(let j of [-21,12]){
+   R(j-1,-21,11,14,frame);R(j,-20,9,11,ink);R(j+1,-19,7,9,lit)
+   R(j+4,-19,1,10,wood);R(j,-16,8,1,wood);R(j-2,-8,13,2,wood)
+   if(night)glow(j+3,-16,14,'#ffaf378b')
+  }
+  if(night)lightString(-31,-30,32,7,3)
+ })
+}
+function mill(x,y,s=1,a=clock*.54){
+ at(x,y,s,()=>{
+  for(let j=0;j<48;j++){
+   let w=round(8+j*.125)
+   R(-w-1,j-47,2*w+3,1,'#774039');R(-w,j-48,2*w+1,1,'#d28d55')
+   R(-w,j-48,round(w*1.48),1,j%7?'#fff1bd':'#ffdb95')
+  }
+  for(let j=0;j<14;j++){R(-14+j,-44-j,29-2*j,1,'#96332a');R(-13+j,-45-j,19-j,1,'#d5512e')}
+  R(-1,-61,2,6,ink);R(1,-61,8,4,'#e24623')
+  panel(-5,-14,11,15,wood);R(-3,-11,7,11,'#b75734');R(-3,-28,7,9,wood);R(-2,-27,5,6,'#547886')
+  R(-16,-19,33,3,wood);R(-16,-25,33,1,wood)
+  for(let i=-15;i<16;i+=5)R(i,-25,1,7,wood)
+  for(let j=0;j<4;j++){
+   let t=a+j*PI/2
+   for(let k=0;k<38;k++)for(let r=0;r<(k>10?8:2);r++){
+    let b=r===0||r===7||k===37||k===11
+    R(cos(t)*k-sin(t)*r,sin(t)*k+cos(t)*r-43,2,2,b?'#733933':k%5===0?'#d49456':'#fff2c6')
+   }
+  }
+  O(0,-43,4,4,ink);O(0,-43,3,3,'#b55c32');R(-1,-44,3,3,sun)
+ })
+}
+const saplings=new Map()
+function tree(x,y,n,s=1,style=0){
+ let key=n*10+style
+ if(!saplings.has(key)){
+  let P=palettes[n],r=rng(key+397)
+  let a=paint(surface(90,106),()=>{
+   g.translate(45,104)
+   for(let i=0;i<49;i++){
+    let u=sin(i*.118)*2,w=i<4?9-i:5
+    R(u-w,-i,w*2,1,'#4a2f3b');R(u-w+1,-i,w,1,'#965037');R(u-w+1,-i,2,1,'#bd7741')
+   }
+   for(let j of [-1,1])for(let i=0;i<27;i++){
+    R(j*i-3,-24-i,6,6,'#53323a');R(j*i-2,-24-i,3,3,'#924536')
+   }
+   for(let [a,b,w] of [[-18,-43,18],[17,-44,19],[0,-45,15],[-22,-57,15],[21,-60,15],[-5,-63,24],[6,-77,17]]){
+    O(a,b,w+2,w-3,P[10])
+    for(let i=0;i<29;i++){
+     let t=r()*TAU,z=r()*w,u=a+z*cos(t),v=b+z*sin(t)*.78,q=3+floor(r()*5)
+     O(u,v,q,q-1,P[10]);O(u,v-2,q,q-2,P[11])
+    }
+    for(let i=0;i<31;i++){
+     let t=r()*TAU,z=r()*w,u=a+z*cos(t),v=b-5+z*sin(t)*.64,q=2+floor(r()*5)
+     O(u,v,q,q-2,P[12])
+     if(i%2){O(u-1,v-2,q-1,q-2,P[13]);R(u-2,v-q,3,2,P[14])}
+    }
+    for(let i=0;i<24;i++){let u=a+(r()-.5)*w*2,v=b+(r()-.6)*w*1.5;R(u,v,2,2,P[11+i%4]);R(u+2,v-1,2,1,P[11+i%4])}
+    if(n===1)for(let i=0;i<3;i++){let u=a+r()*22-11,v=b+r()*11-4;O(u,v,3,3,'#a02824');O(u,v-1,3,2,'#ec3f26');R(u-1,v-2,2,1,cream);R(u,v-5,1,3,ink)}
+   }
+  })
+  saplings.set(key,a)
+ }
+ g.drawImage(saplings.get(key),round(x-45*s),round(y-104*s),round(90*s),round(106*s))
+}
+function fence(x,y,w){
+ for(let i of [5,12]){R(x,y-i,w,4,'#743d30');R(x,y-i,w,2,'#efa457');R(x,y-i,w,1,'#ffde89')}
+ for(let i=x+2;i<x+w;i+=14){
+  R(i,y-16,6,17,'#713e33');R(i+1,y-18,4,18,'#ab5f34');R(i+1,y-17,3,15,'#ffb763');R(i+2,y-19,2,16,'#ffdb82');R(i+2,y-11,1,1,ink)
+ }
+}
+function drift(n,w,h,scroll,t,count=25){
+ for(let j=0;j<count;j++){
+  let a=w+7-mod(rand(j)*w+scroll*.72+t*(7+j%5),w+14),b=mod(rand(j+31)*h+t*(8+j%8),h)
+  a+=sin(b*.096+j)*5
+  if(n===1){if(j%3===0)star(a,b,1,cream)}
+  else{R(a,b,2,2,['#ffcbc8',sun,'#ffbe44','#fffdf9'][n]);R(a+1,b+sin(t*3+j),2,1,['#fff1e5',sun,'#fa702d','#d8eaff'][n])}
+ }
+}
+function meadow(y,n,foreground=false,t=clock,w=240){
+ const r=rng(22+n),P=palettes[n]
+ for(let i=0;i<w*1.45;i++){
+  let u=r()*w,v=y+9*sin(u*.041)+r()*29,h=3+r()*10
+  let col=foreground?['#0d3541','#0e4b48','#136052','#287247']:['#356c38','#518734','#85b835','#b1d93b']
+  for(let j=0;j<4;j++)line(u,v,u+j*3-4+sin(t*2+u),v-h*r(),col[j],2)
+  if(i%5===0)floret(u+sin(t*2+u),v-h,1,[cream,'#fff99e',sun,'#ff9275'][i%4],i%3?gold:wood)
+ }
+}
+/*
+Embedded glyph drawings only. The license below covers glyph-derived data.
+Fusion Pixel Font
+github.com/TakWolf/fusion-pixel-font
+
+Copyright (c) 2022, TakWolf (takwolf.com).
+
+Copyright 2021-2026 LXGW (github.com/lxgw/LxgwWenKai)
+Copyright 2020 The Klee Project Authors (github.com/fontworks-fonts/Klee)
+
+Noto Sans CJK SC (seven display glyphs, rasterized and reworked)
+© 2014-2021 Adobe (www.adobe.com).
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+openfontlicense.org
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded, 
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+
+*/
+const glyphIndex='。一三上下不与丘中之也了二亮亲人仅从以们会伴位住你保信停儿先光入全关册再冬出击分刚初别到制前力千升午半单卡印去发可台各合同后向听启和啦器四回园图在地埂声处夏夜够大好始子存季完定家宽对小屋山岸差己已帽度开弃张归当录影径得快想成我或战才托把抵择拼挑接摆播收放新方旅日早时明春晚晴暂暮更最月有本朵条来果查标树格档棘次歇此步水求沟河沿流浏浮海渡溪满漂火灯点片玩现用田画留的盘目直相看着确离禾秋种秒程空笆第等筝篮篱籽红约纪继绩续缘置翻能脚自舌色花芽荆草荷莓菊菜萤落葵薄藏蜂蜜行补要览计认让记试请谁谷走赶起趟跃跌跑跨路跳车软轻载边达过近返还这进远连送选途通速遍部里重金铃键长间阿降限集雏雪需霞青静靠面音页顶顺颗题风飞高鸭！，？', dotData={10:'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',12:'AAAAAAAAAAAAAAMASASAMAAAAAAAAAAAAA/+AAAAAAAAAAAAf8AAAAAAAAP4AAAAAAAA/+AABABABABAB8BABABABABA/+AA/+BABABABQBIBEBABABABAAA/+AgBADAFQJIxEBCBABABAAAEAH+EAIAP+ACAC/yACACAcAAAYPgIAIAP8IQIQIQIQIQ/+AABABA/+hChChC/+BABABABAAACABA/8AIAQAgBACAMATAg+AABAJAJMJ0PE5EJMJAICICH+AAf8AEAIAQAgAgAgAgAgAgDgAAAAf8AAAAAAAAAAAAAA/+AAAABA/+IIP4AA/+gCHwEQISweAABAf8IIEQ/+BA/+BAJIxGDAAABABABABACgCgEQEQIIQEgCAAL+KCSCSCxEREREQoQQQoTGAAEQEQEQEQEQKoKoKoREREiCAAAISIRIRIQIQISQUQYoREGCAAKeJCQCSCyCSCSCSCSCSCSOAABACgMYwGP4AAAA/+EAIIf0AAIQKSRUQQz+QQQQX+QQQQQQAAIgIQX+QAyESERERIRIQQX+AAIgIQX+QQwQQQT8QQQQQQX+AAKAL+SCUSwQRURUSSUSQQQwAAL8KESET8wQQQX+Q4RUWSQQAAIgIQX+QAz8QAT8QAT8SET8AAIgP+SET8wAX+UCT8QQQQRwAAEQEQEQEQEQEQEQIQISQSgeAAJAJAP8RABA/+EQEQESISweAABAREJIFQBA/+EQEQESISweAAEACABABACgCgEQEQIIQEgCAABACgMYwGP4BABAf8BABA/+AAIIEQf8BABABA/+CgEQIIwGAAe8SkSkSkSk/+SkSkSkSknMAA/+BAf8REf8RERE/+QEQEQcAAEAH4II0QDgMYzGAwMADAA4AABAREREREf8BABAhChChC/+AABABAf8BABA/+BAREREREf8AAEQEQIIIIQEv6CICIEIIIwwAA/igqgqxqqqkqqqxqgigihuAAT+Ii8iEiIiKiciqiJCJCKMAA/ChShS/SIS/SJSJSRCRCmOAA/iEKIKRK+qEKEK/qECHi4OAAUCfqkKEK/qEK/qkqkiliEOAAIIEQ/+AAfURUfURUfURETMAABABAf+BCBCBCCCCCECICwcAAA8fABABABA/+BABABABABAAADIcIEIEIEI/+EIEIEIIIwIAAQAf8RAhABA/+BABABABABAAABAREJIBAf8BABA/+BABABAAAIIEQf8REf8REf8BA/+BABAAABABAB8BABA/+BABQBIBEBAAAGA4+gigi+igigimi4uAgAgAABABAf8BABA/+CAEIEII0fEAASQSIiA/+EAH4KIJQQgTYsGAA/+AEAEPkIkIkIkPkAEAEAcAACAEAIIQE/6ACf8QEQEQEf8AAEAH4IIUQDgMYwGP4IIIIP4AABACgMYwGP4AAf8QEQEQEf8AA/+gCv6gCnykSkSkSnygCgOAAA8fAQAQAf+QAX8UEUEUEn8AACAEA/+gCnykSkSkSnygCgOAAAM7wqAqAr+qIqIqI6ICIEIAAAgP+ICICP+IAP+MCUCUCn+AADAceESES/SESMSWSlSEeEAAACQ6Iv+qAqirSuSqS6UCEG+AAe8SkSke8BQ/+II++SkSke8AA/+kSkSkSkSkSoewCgCgC/+AA/+gCgCnykSkSkSnygCgC/+AA/+gCnygCv6iiiikqo6gC/+AA/+iCjysSji8ejCgymChi/+AACACA/+EAEQIQb+oQIQIQL+AAQQSQSW66XSSSSWaQyCCCB+AAT+QQT+6ST+SST+ZQwgBQGOAABA/+BAf8AAf8REf8QAQAgAAAIIIIPIRIRMpKKIKIEILAw+AA/+BAf8QEf8QEf8II0QDg8eAABA/+IgI8RESU1IQoQQRoWGAAIQPeRihUdIVwVeVidUBIGwAABABABA/+BACgCgEQEQIIwGAAJ8IE8IUQUQX+kQUQIQUQhwAAIQIQ8kVEX6UAl+VCJCVCh+AAf4AIAQAgBA/+BABABABAHAAACA/+EAJ8IIYQoQL+IQIQIwAAA8fABA/+FQJI32Ag/+BAHAAABA/+gCv6AAAA/+EQEQISweAABA/+gCAAf8BAJAJ8JAXAg+AABA/+gCv6DAMkzoMwzoMmzAAABA/+kSf8EQP4IIJIJICi8+AAAE8EF+kEUEVEIkIkUEUEgcAABABABAJIJERERChCBABAHAAAf+QCf+QAf+SIX0QgX8Qgv+AABABABAhChChChChChChC/+AAREf8AAf+QAX8QgQgf+QgggAAEQ/+BAf8CA/+EAP8QgggP+AAf8AEAEAEAEf8QAQAQCQCP+AAf8AEAEQEQEf8QAQAQCQCP+AAJ+JC/arCraqAq+qiu+IiI+AAAgf+SIf+SIT4QAX8SIRwuOAA/+IIIIIIII/+IIIIQIQIgIAABA/+EAIIf0AAEQ/+EQIQwQAA5EJEJI5QhAn+5QJIJIJUxiAAF+kCkCkCkCl+kCICICQCh+AABAREJIBAf8AEAEf8AEAEf8AAf8AEf8AE/+BAREJoDQNIzGAAfCREfIRAfCEE/oRAfCVEsoAAL8QEgIIQRo2GR8QQQQQQT+AAL8SEj8KET8wAX+QIX+SIRYAAIgIgr8skokokP+IgJQKIMGAAI++iI+ciq+IiI+FAUkUKj6AAAoAkf+QgekSkSoSQWSQqjGAAGU4SIQ/+IQIUOU4IIKIWYiAAAoAk/+AgekSkSoeQASGq5GAAIUISOQIeJwIS+UiIiKiW+iAAAQAQ/+AQAwBQCQMQwQAQBwAAQcTg4gQgQgY+3gQgQiQiweAAT+SS6SSSSSb+yASASCSCx+AAQMTw6QSQSQb+yQSISKSmzSAAT+SC5EQ4TGYQx8QQT+QQwQAARCQk7+QkQkYkz+QkQkREyEAAQoQo6qRsQoYoxsSqQoRK2OAAQQT+5EQoT+YQz+QkRIQ4zGAAT+Sq6qT+QQZ8wQT+QgREz6AAQOTw5UX+RUaS3+SST+SSz+AAEgkgk+lEmkkkkoso0QEoFGAAQgIg++REQkekSoSoSQSonGAAEG/YRQKQ/eEU/UEUVUkkMkAACABA/+CACAD8CEEEEEIEwYAARAR++ISQQofqSqSkikiiMyAAf8QEQEQEQEf8QEQEQEQEf8AAf8QEf8QEf8BABA/+BABABAAAAE8El+kEkE9EkkkkkE8EAcAA9+lClCl+9ClCl+lC9CCCEOAABAf8CAf8EA/+IIYMv6IIP4AABA54qIv+qS6Sr+oooq5KGOAAAQ78oQr8oQ/+qEr8qE78CEAAIG+4Qgo++kJEf8QEf8QEf8AAEQ/+EQf8QE/+IIYMv6IIP4AA/+BAf8REf8REf8RAJAGA5+AAf8QEf8QE/+SAe+SiXU6IC2AAP8IEIEP8IEIEP8IEQEQEgcAACA/+EAIAP8YEv8IEP8IEIcAABABA/+FQFQFQJIJIX0hCBAAAHwEQEQIQweBABA/+FQJIxGAAEAH4II0QDg8eBAf8BAJIzGAABAf8BAJIFQ/+DgFQJIxGBAAAf8REf8REf8BA/+FQJIxGBAAABA/+FQJI/+IIP4IIP4AA/+AAJ8IA8AL+IQYQdUpSJSKSIwAAIELk8+KkKkZUdMqkKkMEIMAAIgI89EKoIQYobGt8JEJEJ8AAIQKS9UIQL+YCcCr+ICICL+AAII++II++qqqquuIIccqqIIAAhARAR+CCEUAQQQQoQohEmCAAfQRQfeRifKIIfIpIVUdUDiAAEQEQESUUXYUQUQUQUSXS4OAABAJ8JAJA/+BAJExIAQBgeAAABABABC9kFoFQJQJIREhCHAAABIBE/+BAREJoBQDINExCHAAARAJ+CCkiQiAiBKRKT2gCgMAAn+QEAEj0SUCUCUT0QEgEgcAAR4JIBIhIWOAAD8SESEiEj8AAggX+BAiEX6AACoSoSoiqkuAAiCRKP6gqUqCqBKRKSikSoGAAgMXwCihUT8AIAQX+QQgQhwAAiAT+EAj8SkCUH+SkSUj+gEAAgQX+FEn+VEF8EAV8VEk4rGAAH6kiSUBIiSX+AQX+QohEmCAAhIX+BIn+RIH+FKVKW2kCkGAAT+IoD+iqT+AAB8QAT+hUiyAABABAJEJERIBACgCgEQIIwGAAJ+IIoIsIoIIIIIIIUIUIg4AABAB+BABAf8QEQEf8AAUkiSAAIQIQIQP+IAIAP4IIQIQIgIAAD84AQAQAX+5IRIRIaKyKEOAAD86ESUSUSU6USUQQYqxKGOAAf8REREf8REREf8REREREhMAA/+hChChChC/+hChChChC/+AA/+AAP4pKpKv6pKpKv6gC/+AAG+4SgSii9GAAf8REf8REf8AAIgQg++jCiCiS+KiKiCiC+MAABAP8JEIk/+JEQsAAf8Sk/+AAf8QEQEf8QEQEQEf8QEQEf8AABAf8BAP4IIP4IIP4IIII/+AAJ+JC/CJ+JCdCbCp+JCJCJ+AAf8BAf8CA/+IEf8oEP8IEP8AAEQ/+CAf8EA/+IEYEv8IEP8AA8gI8JET+dS1+VSV+VSdSCWAABA/+EQTkUUf8BA/+kSvqgGAAA8fABABA/+DgFQJIREhCBAAAEQ4QJSJS6UIQYQcoooJEKCAAEQ4QL+KS+SKSb+cQoQIQIQAAEQ4QJUJS9SKQYScEoIIwLAAAF85EJEJ88AL+YQd8oQIQL+AABA/+gCEQIIwGf8BABABA/+AAQge+lIAAf8REREf8QAQCP+AAQge+lIf8BEf8RAf+FCJCxMAAQge+lIf8BA/+AI/+EICIA4AAQge+lIIQf8BE/+BEf8BAHAAAQge+pIEgk+lIkEf8SkSk/+AAQge+lI/+EQTkUU/+kSvqgGAAJ8sEYIIQ8QL+YQcQoQIQJwAAL+IQQQkQ4QIQQQ8QAQMQz+AARARAh+qC0CQigS4SACICwMAAT8QEgEoEwET8iA6ACCKCx+AASISqicqIy+SIic6qCIKAz+AAQQX+gQr8wQX+iE6UCUIozGAAQQR8gQr+xCSohI7+AQIkzCAAJ+REj88IL+RQg67MA6LKwwAA/+kS/+BA/+BAP4IIP4II/+AAG24Sra+2cSqS+2ra+SqS+2AAQmk46gAi+eiA+mi4+giimeAA5OpKv65KpKv65KqKqusovYAABACAf8QEf8QEQEf8QEQEf8AAA8fABABA/+BABAf8QEQEf8AAIAPwQQ/8REREf8QAQCQCP+AAEQ/+EQAAEgIiYsrwIgIiIeAAEQ/+EQAAf8IQQQf+CQMQwwAAJC/qJKAK/qJKJK/qJCRChOAAEQ/+EQf8QEf8QEf8BA/+BAAAEQ/+EQAAL+IET0yUSUT0QMAAEQ/+EQf+pEIk/+REQkf+AEAAEQ/+UQf+QCpKFSf6DiFSZMAAEQ/+EQAcfgSEJI/+FQJIxGAAEQ/+EQ/+hCf8REREf8BE/6AAEQ/+EQQgJ8jEQ4DGJ8REh8AAEQ/+EQekCYUKP0xCf8EQ4OAAEQ/+EQgoX+Ckj8SkH+REgsAAEQ/+EQAKv+qo76Ka70qkr6AAIQIe+iqcrqq++II+KIP+yIAABA/+lSUkr6BAf8REf8BE/6AAJ8QAgAL+QIwIQIQIQIQIQ4AAQQIQ8QEQIYKUcSqQIQIQIQAA/+Cgf8Skf8CA/+EIMQDg8eAAEgk+kolEf8QERERECgEi4+AAQQIQAQAQz+QQQQQQUQYQQQAAQQIQAQAQ4QIQIoIoJENEKCAAQQIQAQAQ4eIQIQIQKQMQL+AAj8QEAEAEwET8SASAWCaCR+AAgUQSH+AQwQXwRIRIRKZ2WCAAgQT8AQD8wQX+SET8WEb8SEAAhQRID+GIz+SISIT+WIaIT+AAEQIIxGCgMYwGP4IIIIIIP4AABAf8BABA/+BAJAJ8JAXAg+AAE+fIEIEI++EIUIXIUIsAj+AAE8eEEEEE+8EgUiWiUesAj+AAFKesEIE++iE6UqW6UmsAj+AA8MlwkQ8QIQL+sQooootEyCAA9QlQl8+QIQIQr+sQootEyCAA9Al+mC96JKJKt6pGpAtCw+AA8Qn+ko9EK6IAt+ogo8sEwYAA8gk8lE+oIQIovGp8pEtEx8AA8okomq9sIoIotsqqootKyOAACA/+EAJARAf8BABA/+BABAAAIg+gQ+pCpU+QIQOo4oJEKCAAJ88EQIoQpo+GJ8MQ4QIQL+AAEUfSEQ/+IQ/SUUfIEK/WEiAAggQgD+AiwiQiRCRCSMoAn+AAgQQQAQH+wQQoQoRESCoAn+AAgIQIH+AIyIRIRIQIQ4oAn+AAgMTwCACAz+SISISIUIoAn+AAgOTwCACAz+TCSkSYVmoAn+AAn+QQAgAgxoSkUiQgQgoAn+AAggQQH+AExEQoQQQoTGoAn+AAhIRIH+BIxIX+RIRISIoAn+AAj8QAAAH+xIRISISKUOoAn+AAggX+BACQyQT+QQX+QQoQn+AAhEQoD+AQwQT+QQQoTGoAn+AAiQT8EQAQ3+RIRISKUOoAn+AAg4REGCB8wQT+QQRUSyoAn+AAj8QoAQD+yST+SST+SSoAn+AAgQX+AQD+yST+Q4RUWSoQn+AAgQX+ECH+0AX+Wqb+SqoAn+AAEefSASRUKU/yASfSRcRQfQAAf8REREf8REREf8BAf8BA/+AAf8BA/+REf8REf8BAf8BA/+AABACgMYwGP4BABAf8JIFQ/+AAQQYohE6CQQQI7+QERIYwQMAAQIe+iK7+UKW+6IS+WIbIU+AAIIIQIgLAIA/+JAIgIQKIMGAAn+QCACnykSkSnykSkSnygGAA7+oEoEr0yUqUqUr04EgEgcAA4go8rEo43GoQv+qQ6Qj+gQAA78qEr8qEyEr8qSqU6IikjCAAJAf8xAf8RAf8BA/+FQJIxGAAQocol+LI9+FIFI9+FIFI9+AAf8BA/+hCtaBAf8AEf8AEf8AAf8BA/+hCtaAA/+CA/+kSkWAAf8BA/+taBAe8SEe8QkeYRmAABAf8BAf8BA/+IIP4IIP4IIAAIQ+cIk++IK/+SKe+SIeISYAARAf8hA/+QEf8EQ8eEQ8eEQAA/+BACA/+kSnykSkSnykS/+AABAf8IIEQ/+AAP4IIP4IIP4AA/+BAf8QERERERERECgMYwGAA7+QQT+SCSSSSSSSSQoREyCAAi+qIq+qiqqqqqqqqqIqUiiAA++qI++qi+qIq+qIqcIqUIiAA++iI++ii+qAq+IIUui4An+AAf8QEQUUUSkRERESkUUQGgCAA/wASAUAYAUASAQAQAKAKAEAABA/+IIP4AA/+gCnykSnygGAA+Qq8qk+0qsqg++ICJ6ICIMAAAAIAcAcAcAIAIAIAAAIAAAAAAAAAAAAAAAAAAAMAMAEAIAAAAAcAiAiACAEAIAIAAAIAAAAA'}
+const littleABC={"A":"0e11111f111111","B":"1e11111e11111e","C":"0f10101010100f","D":"1e11111111111e","E":"1f10101e10101f","F":"1f10101e101010","G":"0f10101711110f","H":"1111111f111111","I":"0e04040404040e","J":"0702020212120c","K":"11121418141211","L":"1010101010101f","M":"111b1515111111","N":"11191915131311","O":"0e11111111110e","P":"1e11111e101010","Q":"0e11111115120d","R":"1e11111e141211","S":"0f10100e01011e","T":"1f040404040404","U":"1111111111110e","V":"11111111110a04","W":"11111115151b11","X":"11110a040a1111","Y":"11110a04040404","Z":"1f01020408101f","/":"01010204081010","×":"00110a040a1100",".":"00000000000606","·":"00000606000000","%":"19190204081313","●":"000e1f1f1f0e00","○":"000e1111110e00","–":"0000001f000000","-":"0000000e000000","+":"0004041f040400"," ":"00000000000000","0":"0e11131519110e","1":"040c040404040e","2":"0e11010204081f","3":"1e01010e01011e","4":"02060a121f0202","5":"1f10101e01011e","6":"0e10101e11110e","7":"1f010204080808","8":"0e11110e11110e","9":"0e11110f01010e"}
+const carved={"种": [61536, 520288, 508000, 49376, 51198, 522238, 521830, 116326, 124518, 259814, 262142, 514046, 444006, 442464, 311392, 49248, 49248, 49248, 49248, 0], "一": [0, 0, 0, 0, 0, 0, 0, 524286, 524286, 524286, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "条": [14336, 32752, 65520, 127200, 260544, 204672, 8064, 32752, 520446, 509468, 1536, 131064, 131064, 1536, 58976, 116336, 230968, 204312, 7168, 0], "回": [0, 67108860, 67108860, 67108860, 58720316, 58720316, 58720316, 59768636, 59768636, 59768636, 59641660, 59641660, 59641660, 59641660, 59641660, 59768636, 59768636, 59768636, 58720316, 58720316, 58720316, 58720316, 67108860, 67108860, 67108860, 58720316, 58720284, 0], "家": [57344, 61440, 67108860, 67108860, 67108860, 58720284, 62914524, 62914524, 4194240, 253952, 1032288, 8380656, 66905056, 32634816, 25689984, 2080640, 16678848, 66648512, 31717856, 17300720, 4177144, 16660604, 66615358, 65271836, 17035264, 253952, 0, 0], "的": [3673600, 3673600, 3677696, 7347712, 67051516, 67092476, 67092476, 58980380, 58978332, 58978332, 58974236, 58950684, 67083804, 67079708, 67079964, 58951580, 58950556, 58950556, 58949916, 58949660, 58949692, 67076152, 67076152, 67045368, 58722288, 58722272, 0, 0], "路": [67046912, 67046912, 67051504, 59187192, 59195384, 59194488, 59210864, 67108592, 67108832, 67053536, 3672000, 3672000, 62394352, 62398200, 62880894, 62912542, 62914556, 62423032, 62406648, 62404664, 62601272, 62896184, 134166584, 133709816, 125845496, 16376, 14360, 0]}
+const brush={"。":"nmkiaSdkp2EnXSJYnlgaWBVdlWEVZBrpnnEacRJsDmWOYQ5cElUaUZ5RI1EqVS5crmEuZSpsIvE=","一":"lEMRQ5BCDkEMPIw7DDqNOg46EDuSO+Q3ZjZpNek1ajVuOHA78DxwPu2/","上":"k2oNaotlC2OLYgthjGEMYQ9ikmK2YLYWNhO0ETQQtA80DrYONw66Dj8QvxO/M9MxVzFZMFwwYDNiNuI3YjnfOb87v2DjXmZeaV1rXW9fcmPyZHJm7uc=","下":"vXE8cbpwNm62azZqN2a3Y7cfliETIRAfDhuOGg4YjxgQGBIZlhlkFGYT5xNoE2sWbhnuGm4c6hzAH8AvQC9DL801YUHhRGFF4EZeStxKW0rZSU0/wDjAOMBuQPE=","不":"vnE9cTlwN223bDdqOGa4Y7g6LEedURdVDlqNWgtaC1eNVShDty03LDUptSk1J7cnOSe7KD0kwB6YIBIgkRoQGpAZEBiSGBUYmBhhFGQU5RRmFOcVaxfrGmsc6BzLHkcmwC/BbkHx6VZnVuZUVUfHPkU9xTtFOkc2yTZKNs85XEHrTG1O7U9tUGxTatY=","与":"0nNRc0duOGO4YThful87X0Vk0GhRaNFoVWDYUFtC2zspPSc+JD4gPKA6IDkkJygTKBAnDacNJwupCyoLrQwxDrERriLPIFYgWR5cHl8gYiPiJGIm3ietKao23TNgM2U25ThlOWQ75D5jROFQXWbYbVbzklMQUwxQC02LTAtLjUsQTJNMFUzBSkRKSUhLSM1JUUzRTlFQz1CWUxTT","丘":"lGgPaAxni2MKYophCmCLYAxgD2GSYaNgoikiJiAioCEgH6MfJB+rIjceTBPNEE0Pzw9QD1MSVhXWFlYY1Bk+JKspqzdYNFozXDNfNWI44jliO9480DzPX2hea15tXu5fc2LzZHNm7+arYMdfxz2rvg==","也":"ym0vbSBnoFsgS6A9lUETQRFCkEINQoo+CT6JPQk8DjuROqA0oCcgI54gHh+eHx4doB0hHScfKSGpI6gxuiu6FToRuQ85DrkNOQy7DDwMQQ5DD8MSwyhZINogWyBdIGAi4CTgKF9O2VNXVdVVUlVESMRGRETGREdETkhUS9RLVEvUS1c91ynDMMJZQlzAXD9cPFs5WLlXOVY6UrozqDqoWSheKmKsYzNlyGVTZeBjZmLoYGpc7E1tSO9IckjyV3JccWPwZWvt","了":"v3M5c6toI2GjXiNdpV0mXTJkvGi8aD1fvVc9O7cwNi42LDkpuyk9Kb4sSSTSGZ8dHh2cHBkYmRYZFJoUGxQdFZ8VWRHaEVwRYBRgGF4Z3hpPKcEzRkHGWsZgRvM=","亮":"j3IMcoxxDG+QbilkqVMpTihLqEsoSqpKLEqxTMtKTEpQTdBPz1HPY09mU2dgZ+dmaWXpZWtj7VduUvBSclLyWnJicWpsbmJv229Ub0tuRmnGZcdSslMyXiZrFPKeIBsgFx6VGhUZlRkVF5cXGhicGLkXOBQ4D7cMNwu3CzcJuQk6CT8LQQ3BDsEW2hVcFV4U3xRgFOEVZRflGmUc4pysPCc8pzYnNqc1JzSlKiUnIyOjIyMhpSEnIa0j0CFVIdckVyXXJlcmVyjUMVc01zVXNlU3rzmvOC+8rjLMMM4oraqRURFQkk0WRZg6GTibOCA4oDsgO58/5DtpO+o+6z9rQWlC6UNkSt5Q3VBbUtpSWFLYUFhPXUjfQ55GGlKYVBdVFVUR0w==","亲":"4mphat9pV2HLWUpXylZKVspUTFHOUVBRYF1mY+ZkZmZj6pRrE2uTahNolWcaY59eJ1eoUyhRqlErUa1SMVaxWDFZsFopYRbrvXI7cjRuKWapZSljq2MsYzZnumg6W7pOIk+gTx1PGkwYSZhIGEeZRxpHHEeeRyBHukY6RDk/OD24PDg7ujs7O7w7QjzCP8JGW0VeRF9E4UVkR+RKZEvhTMJNQmjCbEJuP/KVPBM8EDoPNY81DzSQNBI0lTQWNLIzMTOvMSwsJycnJCohqyEtITgtuC84MLYyNDO0MzkzwDJKJsojySBJH8ofoSEdIRofGRyZGxkamhobGh0anhq5GbgQOA03C7cKNwm4CTkJuwlBCsEOwRjYF1kWXBbdFl4W3xdjGeMbYx3fHs4fTh/PH1Qi1CRUJU4tyTLjMOgvaS/qMG4z7jVuN+u4","人":"im8Ibwhsi2oeXKlKNzW5FzkUNxG3EDcPug87D0AQQxPDFkIjvzBIQWNf8WZzZ3Nq8mtubutuam7nbF5m01pFTLs7NE+kXhlpjm0K7w==","从":"qm8pb6ltKW2rajNiulhLQMwTTBHLD0oOyg1KDMwMTgxUDlYP1hFVIdMwX1T0ZnVodWpybG9u7m5sbmVl4V5WTtA9TE7AXDdorm0r74xnCmeKZgpljGIaT6A4IyukGSQWIhOiEyIRpBElEacRLROtFiwnqTUwO7xLPU09TztSOVO4UzZTtVEuRqc+JEkbWBNhDec=","以":"rWwrbKtqK2muZkNYVjbaH1sa2xlbF1oV2hRaE9wTXRPfE2UV5RhlHt8xWkLVSl1Ra19vZG9nbWlqa+lraGvnaVtZ0FBIXLtlNWgu7JZkE2SQYA5ejl0OXJBcFVubV5sfGxwZGZkYGRebFxwXnhckGaQcpFEsTLlCO0G8QT5BvkI+RSlYGOS/NjgtsCYuJK4jLiIxH7IfNB82ITokQClFLkgySDTHNUU5Qbk=","们":"oHAecBptmmsaahtnmzYUPo9EDEaLRglGiUUJQ4tBFjKeIyQVpBKkDyQNpg0nDSsPLhGuEy4UKSGjKqNuI/C1bzNvLmyuai5pL2SvMy8vLiyuLC4qsCoxKjYsOC64L7drN+/ncGVwXmxSYtJgUl/TX1RfXGPkZuMezSBIIMYaRhnGGUYXxxdIF0sYzRjmFmgWbBnsG+wdbGbsamxtafDBLD8svio4ILMbMhqyGTIXtBY1FbYVOBW6Fz8dxCRGJsYnRilCrA==","会":"rjorOqo5JjWmMyYzpjMaPIxCDEKKQwhDiEEIQIs+GDUxHroPOw07Cb0JPwlFDkUQxBLBFVEk4S1pMvI3dDj0OXQ68ztvP+0/bT/pPFMxvRszKKcyJzKnMqwyyTFMME4wzjBPMFIyVTXVNlU40rjecV1x229YatRlTGY7aSNtoG0cbRtsmmsXZ5dmF2SZZBxlnmUfZaJkK1exTJ1NHE2aTRdNlkwSSZJGEkWTRZlF3UJgQmJB4kFjQeVCaUXpR2lJ5km8SzNarWM9Yc9fTVzGVEVTxVJFUUhOS07NT2Rq5GxkbmDx","住":"0iFRIc8gRxi+ETwQvA88Dj8KwApCCskPVhnWHFYeVKGgcB9wGm6aaxpqGmebNhY9DEaLRglGiUUJQ4pBFDUmF6YQpQ8lDacNKQ0sDy8RrxMvFK4XKiGjK6NuI/CsbCpsJmglZaVlJWOnYydjKmStZMdjx0q3SzVLNEkwRrBEMEKxQjJCNEO3QzhDxkLGLLMtLy0tKyonqiYqJKwkLCQvJbElMyXdI2AiYyLjImQi5iNqJeooairnKs8rz0LaQVxBX0DgQGFA4kFnROdGZ0jkSM9Jz2NoY2pi62JsYnBkcmfyaHJq7+o=","你":"y3FJcUJtOGO4YThfuV87X71hQ2TJZsgpvSo4MixAqkApQKk+KT2qOzMvPhW+ED4Pvg4+DMAMQgzHD0gRyBJIFcEi6CBrIG8j7yRvJm0o6i1hOd85XTndN102YS7kKNEpUWbRalFuzXBM8aJwH3AbbJtqG2kcZp03FUCORgxIi0gJSIlGCUUPPhwsKBSoEKgPKA6qDisOrA4yELITMhUoJqUrpG0k8KlhJ2EnXi1Vsk02Q7Y/Nj22PDY6uDo5Oj08QD/AQUBCwEM8TDJZKuHsXmpe6VtkUdhBWEBYPlw73TteO+A9akpyV/JYcllu3g==","保":"oHGecBpvmmsaahpnmzUWPAxGi0YJRolECUOLQRYxnSIhHCQTpBIkEaMPIw2lDSYNqA4tEK0SLRQlJaIqom4i8b0s1yrZGruczHNKc0Zwxm5GbUdqx1JHTcdLQlWyYClnpmckZ6RlJGSnYTdVwUazRzFHsEctRytEKUCpQCk/qz8rPy1AsEAxQMc/xzpHN0U0xTNFMsUyQjK+M740Pji7ODk4uDc1NrUyNTC1LzUusxwzFzEUsRMxErMSNBK6FNsSXBLdEmASYhXiFmIYYhnfKmEt4S5hMOAwXzHKMk8zzzbPPuE9ZD1nPGg8az5uQe5CbkTrRNNFYVTyXXRf9GB0YPNicGVsZehiW1nPS89vT/M=","信":"oXIhch5xGm6abBprG2icNhk6D0QLSIpICEiIRghFikMVNaAfJhSmECYPpQ0lC6gLKgsvD68RLxMnJKQqpG8k8tYeVR5LGcEWPhW+Ez4SvhE/DsEOQw5SFFkX2RhZGliesSsvKysoqSQpJKkjKSKqIisiLiOxI2cfaR7qHmse7SBxI3En7Se0KjKrujk5OTU3szMzMrMyMzC0MDUwODG7MVwvXy/gL2Ev4jBmMuY0ZjbjN765ukc5RzVFs0EzQLNAMz+0PzU/OD+7P1w+Xz1gPeI+ZkDmQ2ZE40W+x75xO3E3brdrN2e3ZrZVNVI0TrRONEy2TDhMvU7fTWRN5VBmUeZSZlNlVOJkZWflaWVqYmvAbMBtQPHAZNpj21W+1g==","停":"tSCzIC8grRwsGqwaLBiuGC8YMRm0GTUZyBjIEUgPxw1GDMYMRgvIC0kLygtQDNAP0BdlFmgV6RVqFewWbxhvHeydn3AecBlumWsZahpnmjYTP4xFCkeJRwhHiEUIQ4lCFTIkFqQRow8jDaUNJg2oDi0RrRMtFqUloiuibSLwvjs8Ozg4uDY4Nbg0ODO3KzYoNCW0JDQityI5Ir4kXSLeImEi4yVkJmQnYyjhMGQz5DRkNWE1wDfBOEG7wDDZL9opv6umTyZPp00rRa07LTouOLA4Mzg1ObU7tD3sOXA58j1yPvI+cj9xQW1IaU5nT+ZPZU/lTWVMZ0XoQbNEMFCuUi1TK1Mm0c1ySXLAajplumM6YrxiPWJEZspoyVC6UThRNE4zS7NKM0m0STVJN0q7SltIXkdgR+JIZUrlTGVO4k7ST1Jn0mtSbk/y","儿":"2W1SbUlqRGTEXsUWRRNDEMMQQw7FDkcOTBBOEs4UzV1NX85hT2TZZGVk52JqXuxMbUfvR3FHck/yWHJhb2jtamjtjHEKcYpvCm6MbBtfKDuoGSgXJhOmEiYRqBEqETATMRWxFzEoLkInWBlpjnAN8Q==","光":"jHAKcIpuCm2Nax9hqFIsSq8/mEESQZE8kDoQOZE5EjkUOZY5GDm5N7kWORS3ETYQthA2DrkOug5CEMITwjfeNWE1YzTkNGU0aDZrOes6azznPMo+yl9KY09l1mViZWZg6U9qSuxKbkruVW5a7WJtZutpZ23WbUxtRWtBZcFhwj65PzVRqV4hZ5ZsDvDINUc1xzRHM0stVR7VGlUY1xhZGFwaXx1fH98gWShPMUm1rTQrNKozJCudIxsimyEbIB4dnx0iHa0oMi6yMDIwMDMutA==","入":"jG8Lb4ttC2uOaSFWrkM0OLoqNiE0GTIVMBOvEi0SrRAtDrIONg46EDsUvBdCKVFFZlz1aHZo9ml2a/RscG5tbuxuTVS/NjNPol4aZpBtDu8=","关":"uSI5JbUmvyXBJEwUzA9MC84LUQvVD1YQVhLVFE4gxyVGJsYmxiZHJsklWiRcI10j3iRiJ+IqYizfLMIuQTfAPd08YDxiO2Q75jxqP+pBakPmRMNGT1feYGZl8GhzaXNr8m1vcexxYGzXZkZZvUo2XaVoGm6RcA5xjHELcQttj2suXbVGmkcXR5ZHEkSRQBE/kz8TPxY/mT+3Pjg4uS6gLxwvmy4YK5goGCaZJhomHSefJ7ImMiayJjEmLRymFCUTJREpDisOLA8yFTmg","再":"o3EhcR1tnWweaJ5knlOTVA5UDFIKTYpNCkyLTAtMDkyQTJ5Mni0eKR0mnSUdJJ8kISSmJrkluRqbHBcclRgUFpQVFBSVFBYUGBWaFdoRXBFeEN8QYBDiEGUT5RVlF+IYwRrBJdcjWyNeJt4o3SvdSedJakhsR+xHbUfvSHJL8k1yT+9Q3VBdZ91qXW1acdhxVnFPbkNlw2RDYsRiRmJRZtVn1VGmU6ZtJvHBN9U21SvBrKY4uTe5LKatwUrVStU9wb6mS7lLuT6mvw==","出":"5HJjcl9xXG7cbVxs3WefbB1sGm2ZbRdtFGmUaJZilk8WSxVJlUgVR5dHGEeZRx9In0yeY7lhuT8iQSBCn0IeQho/mj4aPRs6nCYcIhogmh8aHpweHR4jICQhpCOkObk3uRQ5EbcNNwu5CzsLvQxCDcIQwjbYNdgjWB/XHVYd1hxWG9gbWRvaG2Ac4CDgQGBDW0NXQNc+1z3CPsFg3V/eTl5K3EhcR9xGXEXdRV5F4EVmR+ZK5m9m8g==","刚":"nV4bXptdG1whVChGqj8lNp8tHiyeKx4qIScjJyYqrTYxK7ElMSQxI7EiMSGzITQhtiE7I7smNzOyPzhIPVS9VD1WOVm4WTZZtVUyTa9HKVMe3tVY1FdPVs9TT1JPT89KzyZPIk4fzh9OHdAdUR1WIFci2FRY2JdvFW8Ra5FpEWKRYJIeEhgQFJAUEBOSExQTmRXBEkQSRxXHF8YaRmTGaEZrQm4/bjhqLWGtXy1drl0vXTtjvmS+GpocmWsZ7+VxYXHWaFBk0GJQYNJgU2BcZeJn4hViEmAO4A5gDOEMYgxpD2oR6hLqZ+pram5m8Q==","初":"qCInIiEbmBIXEZcQFw8bDJwMHQynFS0brR0tHimiyl5MXlVk22ZcZtxm3GZiT+Ik1CVSP8dUQl04ajBxr3Etca1vLW0yZ7dgSUbLJrsnOSe3JDUhtSA1HrceNx45H7sf5BxrHOsh6yRqS+ZkZWxfcVtxVGxIYUjepnEjcSBuoGwgayBooUMYTY9TDFWLVQpVilQKUoxQIDupKhUslCwSLA8pDSaNJg0kjyQPJBElkyUUJS4iriIwIjQltCY0KDMpLjKoOqg8rD4yOLI0MjK0MjUytjM6Nbo4OjqyQjlHO0m7SjtLu0w5ULdQNlAvSahEqW4p8Q==","到":"z2NPYdFhUmFcZuFo4RJhEOAOXw3fDF8K4gpjCmkMag7qEOpp6mxqcGZzY3NecFhsU2hP5L8+PT46Obg1KTiUOxM7EDkPNY80DzORMxMzFTOXMx4noh6XHhMeERwPGY8YDxaQFhUXlhc9FT8UwBRCFMUXRhjGGUYcwhysHSUroDInMbQvMy4xKy4oricuJjAkMiOzIzQjOilEOMQ5RDtAvtBZTllKVspTSlJLUMtMyyZLI0kgySBJHsseTB5SIFMi0yPTVVPZkmwQbA1oC2WLZAtjjWMPY5BjFGOlX6VPGU+YTxRPkksRSZFJEUeSRxNHFkiXSBlIpUelQCU+IzujOyM5pTknOag6LTutPa1HOUY7Rj1Gv0ZCScJLQk2/Ta1OrVw1WkJWxFZGVsZYRlrDWyxkE+w=","前":"lSkRKQ0kjSMNIY4hEiKUIhYisiAtGqYVJROlEiURKA6pDioOLRAyFDcYOhw6HrkguCA4ILkgOSC6IMEfUBHQDFAK0QpSClUMWA9YEk4dzB/iHmUdaRxqHOwdcCDwInAk7SSYKRap4HJecllvVGtPZ0tky2NLYc1hTmFYZt1n3TJdLtwsWyvbKlsp3CldKWQrZi3mL+Vo5WtlbmHyuXE3cSdmp2QnY6ljKmMxZrZntlagV6BtIHGdcRtxF22XbBlbmTgZNBgwmDAYLpkuGi6gMLgvOy8+Mb4zvjU+Z79rP2078c9dzVxJW8lYSVdJVMlPyTpJNkg0yDNIMskySjJQNFE20llS3aFAtj+2NqG4oFC2T7ZGocc=","千":"wHFAcTxwOW25azlqOma6P5RAEUCQQAw8jDkMOI04DjgQOJM4FDi6NrofLSKfIxsjmyEbH58ePxjQEFMOVAvWC1cL2A1bEdsTWxbaF1Aawx3DNmY0aDPpM2ozbjZwOfA6cDztPMM+w25D8Q==","升":"0XJRcs9ySnDKbEprS2jLZctAtEEyVKdhH2uXbxNxknEQcZBvEG6TbCFhp1AqSKtCFEOTQw1Diz4LPIs8CzqNOg87kjsTO6w6LDOsLKwmJigaLJgsFiyWKhYoHyUxG7kWOxS8EjwQvhA/EEITRBfEGEQatSK1KTUxtTnLOMsTSxBIDcgNSAvLC0wLUg1TD9MR0zjlN2g2ajVsNe43cjryPHI+7z7TQNRvVPI=","午":"wXNAcz1yOm+6bTppumW7RxZJlEkRSY9HDUSNQQ1AjkAPQBJAlEC7PrslqyYlLxw5FzyWPBU8lTsVOpc4Hi8rFKsNKwusCy0LsAw1DrUQNRKyGC8erx6vHlYcWRtbG9wcYR/hIWEj3SPEJcQ+4zxlPGg7ajvrPHA/8EFwROxExEbDcEPz","半":"vnQ7dDdxt244arhnuFGSUhBSj1ILTotLC0qNSg5KD0uSS7hJuDsiPJ48GjyZOJg2GDSZNBo0HDWeNSA1uDO4ETgPNwu3CjcJuAk5CbsJQQrBDsEzWjJdMV8xYjNkNuQ3ZDnhOcE7wUlmR2lG6kZsRm9JcUvxTHFO7U7BUMFwQfTHMEYwxi9GLscsUCLVGVYXVhLYElkSXRVgGGAa4BpXJswuSLCtMCswqi4lJ5weGh2aHBoaHhefFyEXrCMyKbIrMiuxLS+w","卡":"vXM8c7tyNnC2bTZrNme2ZLY6kjwQPI88DDiMNgw0jjQQNJI0EzS3MrYSNg+1DTUMtQw1CrcKuAo/DL8PvxzNGlEaVRlXGVobXR7dH10h2iG/I78yZjBpL+ovay9uMXA08DVwN+03vzq/bz/z11hOUMJJQEfARkBEQ0HEQUVBTEVaT19SX1ZbWVnZ","印":"k1kSWZFZD1cMUwxQjlCQUBJQlk+WIxYfFBuUGhQYFxicGyMYMQ6yCzMJNQk5DDsPOxG5EiodniKeMK0vMC8zLrQuNi47Mrs0Oza3Np44n00pSjdDOkO6RTpHKVEW2esb6x5qNOhJaE9nU2NXX1dVUE1JTUVQRVlK303fTWBNYifiHskgyXBJc8dzRXNAcMBtQWfBZcEgQR0/GL8XPxVCFckY5hZnFmuZ","发":"6nBpcFBmw104ZRxwl3AVcJVuFWwfaKZmNF+9WDVSrEciVpZhEWWPZQ1ljWMNYhVbmlQlRqo7LTavMJ8xHjEcMpsyGTIVL5UtFS2WLCAZoRehE6EQIQ6jDiQOphArEqsVKxegKbIoNxa3EjcQNg22DDYLuAs5C7sLQQ3BET4duyfeJWElYyRlJGknaynrKmss5yy4LzczszvWOVk5XTvdPV09XT9bQVdITlTJWFtj72hxaXFt7W9s8NciUhvLFUoUyhJKEkoRTg5PDlMRWBVcGl8eXx/eIVwkWKTDU0xL0UGyQjrM","可":"1nJVctFwS246Y7phOl+8Xz1fTGXTZ9MgmiMXI5UjFCOTIhAfjxwPGpAaERoUG5Yb4xdlF2kWahZuGHAb8BxwHW4e3B/cZ9xrXG/YcVfyp1UlVSFSoU8hTaFMIUufOB80njIeMR0wnTAdLqAuIi6nML8vQy9GMkY1RTbDRkZJxktGTUNNqk6qUSrVqUa7Rrw2qLg=","合":"rD0qPSc6pjglNqU2JDejOBhAj0QMRYtFCUUJQ4xBIzGwHzoSugy6DDoKvAo9Cr8KRA3ED0QQwxLCFVYt8zl2OnY8cz9vQW5BYjvXM0kpvhw0Kqc1KDWpNSo1rDXINEs0TjJRMlQ1VzjXOVc61DuwPS69qXMncyNvo20jaaNmI2WhUSFNH0mfSB9HoUcjR6lJ1UdZR11L3UxdTVxP2WNcZtxoXGrZaqxrrG8s86xj0GLTT6rR","后":"i24JbolsCWsPZJNdGlCcRB45niQeIBwdnBscGp8aIRqmHDQavxZRENUMVQtXC9kNXRDdEl0U2hVAIKcjJyYmLaYw4SxlLGcr5ytoK+osbjDuMm406zSmOCU+I04cXRNoDO6zcjByLG+sbCxqrGgsZqtPKksoR6hGKEWrRSxFskfaRV5FYkliS2FM3WNgZuBnYGldarVrtW418rVj1WLYTbPP","向":"m3EbcRdwFG6UbBRrFWWVLxUpFCOUIhQhliEYIZ4krCM3ErgNOAw4CboJOwm9CkINwhBCErYj4iBkIGcj5yXnJ+dm52tnbmNx4XFgcVdtSWPJYUlfy19MX89hVWTeZ94oniyebh7xs1syWyxYrFUtUq1Rqz8rPCk3qTYpNas1LTWzOMs2TTZROtE7UTxQPc1PUVLRU1FVTla1V7VYNdu1T8VPxz6zvw==","听":"2nJXclNu021Ta1Ro1DjCOUFQtV8wZaprKG2mbSVtpWslaqhmMFs6QrotOiG4HTgduBw4G7obPBvCHVoT3Q1eC98LYAviDWYR5hNmFeQVVh3DJEMuwzHnL2ovbC5uLnEwdDP0NHQ28DbcN9xuXPKXURRREU6RTJFHkCcQIw4gjh8OHpAeER6XIKkfLR8vIq8jLyQvJq1BL0SvRi9ILUiZSZlOGdGZQaVBpyeYqA==","啦":"lUOeQ6AqlKuTURJRkVEOT45NjkeNKg0mCySLIwsijSIPIpQjoyMlIygmKCgnKaZDKEaoRyhJJkqWSpZOFtHUXVJd0VlPScs5SjhKN8o2SjROM88zUTPSNlZHWVnZWVlbVt3JaEZoQ2RCYcJhQl/EX0VfSGDKYNlgXkxiOOI2YjVhMuEyYTDjMGQw5TFqM+o2Z0zgX2xfbV/uX29f8WB0Y/RldGfx580vTC/KLkktyStJLcUuvS69Pj49QjvEOUY4xzhIOMg5SDu9Rr1lvWk9brlvOHC3cDNwrWkrZihhqGAoX6lfKl8wY7VmtUwwUK5QLVApTidMp0snSahJLEm1Q7UvLy+uLywvqy4oK6gpKCepJyworiiwKDQotSi1FjUStBAzD7MOMw21DTYNuA49D70SvSc/J0ImwiZDJsQmRyjIKUgpyChIJ8knSSdLJ80nTifXJ9cWVxNVENUPVQ7XDlkOXhBfEt8T3yZnJmklayXsJnAo8CtwLO2t","四":"30HhI8okyTtJPks/VD/YPVk9Wj3cPl6/nGwabBVqlWcVZhZjlmCSJxIjEB+QHxAdkx0UHZsf4xtnG2se6yBrIWoi51hqXOpeamBnYJ5in2kf7J5b3ljfRF5F3UVWR0pHx0ZBRcE7wSW3JTcvMz8rS6NQIVKfUh5SnlAeT6BNKEUuMq4mm6c=","回":"nW8bbxZslmkXZZdilCQUIRIdkhwSG5QbFhucHeIZZhlqHeoeah9pIOZcaWDpYWljZmSgZaBrIO+fXd1c4CGdpbNTslMtUq1OLUytSiw0qzIqMKovKi6sLi4uszDKL00vUTLRM1E0UDXOR1FK0UtRTU9Otk+2UDbTtUfGR8g2tLg=","在":"sWmvaStpqmcpZqhkqG4ocaVxJHEfb59sIGegY6BIHUyXUA1ZilkIWYhXCFYRTxtDoD2gOSA3HjSeMx4yoDIhMqMyJjKnMyssrSiaKhgqFCiTJBMjkyMTIZQhFyKaIhwisSA4ErgOOA24DDgKuQo6CrsLQQ3BEEEQPRq7IGAdYx3kHWUd5h5rIOsjayXoJbcoMDOoPqhgKGCoYClgLGGuYcRgxEm1SjJKMEcuQ65CLkGvQS9BMkK1QsRBxTBFLcMrQyrDKkMoxShGKEwrTSzNLs1AXT9eP98/YD9jQWZD5kVmR+JHzUjNYGZf6l5sXvBicWPxZHFm7uc=","地":"021KbcRsOGu4YLg+s0AxQLBALECqPak7KTotOrE5uDW4KDgltyM2IrYiNiG4ITohQCJAJcAmwDLLLssVSxLJEEkPyQ5JDcsNTQ1RDlMQ0xLTK2Qk5SRmJGom6ihqKWoq6itoRGVSYVZdVtlTVU/TTNNXU1rQWlBaz1pKWMpVylRLUMs2wDrAX0BhwWJDZNNkXGTmY2hjamJsXu5Rb0tzS3NV81lzXXJm8Ghs7ZFfEF8MXApYilcKVotWEVacUpw3lDcSNw41jDEMMYwwDC+OLxAvky8UL5wvnBscGBoWmhUaE5wTnRMkFaQYpC4pLiwtrC0tLa8uMzGzMzM1sDWkNqRPKE0ySbNJNUm1SjVNpFYV395N3k1fRmE24S3TM9NH00dUR1lK28w=","埂":"ilcKVotWEVUXU5xRnDiVOBI4DjeMMgwyjDEMMI0wDjAQMZIxnDCcHBwZmhcZFpkVGRSbFBwUnhQkFaQYozApLywuLS6uLzMyMzawNqM3o04pSzFHskczR7NIM0okVpxaFF8QXw1bCtjAQstBTDvMOcC600HgQOA41Lm/M8wyTDHMK76s1DLhMeIq1CpUrvBwb3Dpblpnyl1DZrhsMHCscCpwKm2tbD1jw1o+VblVN1QyVC9Tr1EvTzFNs004TUBPxVLHU0lQykjBScFJQUy+TD1MOEm4R7lDtys2KDUltSQ1I7cjOSO+JcwkzBw+Hb0dOB24HDQZtBY0FbUVNhU4FroW3hNgE2ITYxJlEuYTaxbrGGsa5xrUG9Qk5CNnI2sl6yZrKGop50FqROpFakdnR9JIUVDOV2Bi9Gl2afZrdmv1bHLw","声":"pC8jLx8tnikeJ58nHychKKMoJSi6JrofmCETIZIaEhmTGRMZFhqXGroXuhI6EDgMuAs4CroKOwq+C0IMwg/CF2EVZBTkFGUU5xVqGOoaahznHMIewiZUJVYkWCRaJl0p3SpdLNqsi3IJcolxCW+MbB1bnUEdORw1nDQcM54zHzOmNtszXTNiNuI3YjlhOt9HYkriTGJO3k6kUCFfl2oTbgzywkjWR9g7wrylSbpIujymPSbE","夜":"pXMkc6JyHnCebR5sH2igRhhPkFUMV4tXCVeJVQlVi1MXRiorqieqJiolqiSWJRQlkyQQIZAfEB2SHRQelh4XHrkcuRE5D7gNNwy3CzcKuQo6CrwKQgvCD8IbYhllGGYYaRpsHewebCDoIcYjRiPII0kkTCfMKEwqyS/dLWAtZDFkM2M14zVcR9FUX2DyZ3Ro9Gl0am9v7W9sb+tuWmfMWkVhN2stb6xvK2+rbitsrmo8YMZVPk25RjZJLk+tTyxPrE4sTDRCuTtDK8MkQyPEI60kLSSuJTMosyozLCs5qD2nbyfzy09OS9BISkPFP0M+wz1DPEU5xjlJOdRCWDvZNcU3QT2+QEXJ","够":"z01QTNBMUUzTTlVQ2VXZVV5Q5UbWRlLKzSROJNEnVCrVLFwm4B3SH0+ivUI7QrtBO0C+Pkg30DFMLUkpyShJJ8knRirDK0Atvy09Lb0rPSq/KUYizRpSE9IPUgzUDFYM2Q9bEVsSWBbYF+QVaBVrGusbaxxqHukfYivZM1oz2zRcNV84XzrcP+k+bD5wQvBDcERuRu5HYVzRZ0htvXE8cbtxOXG5cDlvvG1LZNRbUVZMUcxQTFDNTkhSw1U/V75XPFe8VjxVvlRCUcdLVTzWNUw9v0E+wpxLpEqlPJq9sW4ubiVoIGQdYJ1fHV2fXSBdKGKvZC9ksFs0RrQnmikWMJI0EzSUNBY0mjaoNSw1rjguOa46LjutPKtKLk2uTi5Qq1GcUpxVHFeaVxpXF1cVVZVTFVGVTRVNkz4TO5E3ETaRNZE1EDePOA06izoJOok5CTiLNRErGxKbDxsOmw0bC50LHguiDyQQpBEkFJ4htyA5IDwivCS8JjxHuF837g==","季":"kUIPQo9ADz+SPSUzsiiZKhQqkyMTIpQiFCIWI5gjuSG5Gi0cnx0aHZobGhmgGE8Q1A5VDVcL2AtZC1sPXRLdE10UXBVJGMEZwSBfH2IeZB5nIGki6SNpJeUlxidXMes4bTntOm077DxqP+g/Zj/lP1E2wSzBOUE8vzw+PDk6uTc5NjkzuSsqOZZAEsK/cztztXAmZ6ZjJmKoYiliMmc8abxpPWm9Xz1cvFiVWhJakFkNVo1TDVKPUhJSlFK5UTlROU83TLdLN0o6SD1Iv0pIRctCLESrRCdEJUIjPqM+IzykPCc9qT0qPc87UztYPthAWEFVQtVDS0vCUMJQ4U9lT2hO6U5rTm5QcFPwVHBW7FbEWEVdxWJF8w==","定":"kjISMRUsGiCcGhwXnhcfFyMZoxojHKMeuh26EzoROA64DTgMugw7DL0MQg7CEMIc5BpoGmwdbCBqIWcl5SheMdsxWjHaL1ouXybgIqAmGzSYNRg2FjYSs49wDXCNbw1uj2weW6NMJUalRSVCpUElP6c/KD8sQS9Er0UvRitPqFQxWbpcujkpOqY6JDqjOR82nzMfMaExITEkMqcyUTDTL1Qv1S9WL9gwXDPcNVw32DfCOcJHUkZWRVdFWkddSt1LXU3ZTcJOwl9TZe1mcWbxaHFp8Gptb+pvXG7RazhmpVodZpRuEPA=","家":"ljIVMhIxEC6QLhAtFCgYHZoWGhSdFB4UIhWiFyIZoRu6GbkSOQ83DbcMNwq5CjsKvQtDDMMPwhnnFmkWbRntG20dax7rH2UnXS/cL1ov2i1aLF8l4h+fIhmyv3M7c7NsLGasYixhrmEvYTdnumi+aT9pwGJAX8BbQFa/UihjlWcRaJBoD2iPZw9lGWCgXC9UvUm7QytPmVQWVZVVE1WTUxNRl1ArR7g8Nzu0OSo/nEMaQ5lDF0OXQRdAITwvNbQwpjEiMR8vHiueKh4pnykgKSMqpionKswoTyhTJtUmViZZKVor2ixaLtYuwTA9NLs1QTrDQVQ61zRYMtkyWjLbM1423jleO908UUTGSFRS4VdpWvFdc17zX3NgcWNuZWxl6WRVXMhSSVdJYkdtQfM=","对":"imwJbIlqCWmLaBpXpEIdOZUwFC+ULRQsGCqZKhoqnCwgMac6LC6tIZcjEyMRIA8djxwPGpEalhuxGTQZOBy4HTgfNyC2JTM0rUE0SrxVPVe9WD1ZO1w5XbhdNl21WzBSqUkhWJZjDezLUElQyE5ERr4+PT29PD07QThDOEY7SkBORlBK0EtQTM9OTdDbcVlxUW1FY8VhRV/HX0hfUWTYZtgywTNAM78zOzO6MjkwNy23LDcquCo4KjsrvSs+K9gq1xZXE1UP1Q5VDdcNWA1eD2AR4BPgKWspbSjuKHAo8Sl1K3Uw8jDgMWBn4Wphbl3x","小":"v289bzRrJWClXiVdp10oXTRiu2S8EzwROg66DjoMuww8DL4MRQ7FEcRkxWhFa0HvjVkMWYxYDFaOVBRLHjihLSIsoiqhKCEmoyYlJqgoLSutLS0trC4hSZJWD9nsVWpV6VNdPNItUSxRKVUmWCbZKGM0ck7yUHJRbtU=","屋":"i28Jb4ltCWyMaBxNnB+cGhwWGhKaERoQnRAeEKUT3A9fD2MT4xRjFWIW3yFiJOIlYidgKKUrIlePbAzvpSTXIdkXpRoln6FuG26aahlomWcZZptmHmehZ79mv12tXihep1qmWCZXqFcqV6xXv1a/Uj9PPU09TL5MNE2sTilOp0wmSqVHJUWnRStGrUauRjY9uTmuOSc5pzMnMqgyrDJXMFov2y9dL2Az4DVgN903wzg9QLhFR0TPQ05CSj9JPUk7TDjNOFA44EhiSmJNXlDdUFxQ2k7VSUtKwktCTMNMR03HT8dWV1VaVNxUXVTeVWFY4VphW91cx13HZmZlaGRqZG5o7mpubOzs","山":"429gb1xr3GpcaV1n3WQfaR1qm2oaahZnlmUWZBdgl12WNxYyFDCULxQuli4YLh0vHzGfM6BguV65GDkVtxM3ErcRNxC5ELoQQhHCFMJe3VvdNF0vWy3bLFsr3StfK2MtZi7mMOVsZe8=","岸":"3CtaK1Uo1SZVJdYlKCgnKaYpJSmkKCEnoSQhI6EiISGiGSIWIROhEyERohEqEqoWqSC7H7sROw85DLkLOQq7CjwKQgtDDcMOwx/XHdcXVxRWEtYRVhDXEFgQ2hBfEd8U3iheq4twCnCKbgpti2saWJo3GjGZLhktmSwZK5orHSuiLtorXStgKmMqZixoL+gwaDLlMqM2I04XZ5BtDfDGckNyP2+/bT9sQGnAVjVWqVcmVyVWIVKhUSFPok8jTyVPp0/ATsBDskQvRK5DLEIqP6o+KjyrPCw8Lj2yPVc7WTraOls63DtgPeBAYELeQslDyU5kTWdM6ExpTOpNblDuUm5U61TJVslvSfI=","已":"umwzbKdsImscZpxgnS8dLRsqmykbKJwoHSifKCUqpS6lONM11RyeIB0gmh8XHpYZFheXFxsYnRjZFFsUXxffGV8aXhzbNV853zpfPF09pUClXiVhpmInZMRkZ2ToXmtXbkhySPJQclfxYnBoYew=","影":"yjBJMMkvSS5QJ1ocXxNfDeENYw1pEukUaRTpFV8k1CtNsJE9Dz0NOww7CjiKNwo1jDUMNQ82kTYSNqk1qS+gL6AwIDOdMxgzmC4YLJgpFxeVFBQSlBIUEJYQGBCdEr0QQBBEE8QURBVDFsEoQyvDLEMuQC6xL7E0RDNHMkgySzRON844TjrLup8duhy7F56YoCm5J7oin6TKTEhMyEpIScpHWTvhLWIsYifkJ2Un5yhsK+wtbC7rL2E91UZNzL5yPXK9cD1vv21PYttUYE5lRGU/5z9oP2xCb0VvR+9HYlrUZkpuwnE/8qFPuE65R6HIjmwMbIxrDGoRZpRjG1ybWRtXnFYaVZpTmlEaUJlLGUQXQpdBFz+ZPxs/oEG8Pz8/QkLCQ0JEQUa/T0JRwlJCVD9VsVWxbDFuLnEscqtyKnIlbyBqHWadZR1knmQfZCVnqWipVaJWIligWCNao1wjXhdoEOzCaUBpvmY7YrZeM1yzWjNZNle3VzlXRmLGZEZlQ+k=","径":"sEQvRK9CL0CyPz84yi1VJNkcPR68HjoeNhs1GLUXNRa2FTgWuxbeFGAUZRZlGmMc4hxeJdYtVy7gM2Q05zduPO49bj5sQWpD6UNpQ+dCXjvQMkM+tUIxxI80DTSNMw0xkS4YJyYTpw8nDKkMKwyvETASsBMwFDAUrxUiKJYxEbSybDBsr2srZ6tlK2StZC1kMGWzZcpkyk28TjlOt0s2SbZINka3RjhGOke+R19F4UViRWRF5UZpSOlKaUzmTNJN0mRqY2xjbmPwZHRm9Gh0avHroXIfchtvm20bbBtpnEkVUQtYilgIWIhWCFWMURVIJi6mKSYnqCcqJy0pLyyvLS8wpD+kbyTy","得":"jzMNM40yDTCQLh0ipBUnECcMqAwpDKsNMBCwEjATrxQnIZwrErO/Nzw3ODS4MjgwuC44LLYaNhc0E7QSNBG2ETcRvhPhEWQRaBToFWgWZxjkK2cu5zBnMWUywTTBNEG3vx/eHd4Yv5rALNwr3STApqJxIHEbbptrG2scZ5xIFk4LV4pXCFcIVYpSGkKkLiUrJSanJikmLCkvLC8uJjukPqRuJPHZclVyymxEaMRnRGXGZUdlUGjWadZOslAwUCxOqkoqSqpJKkirSCxILkiwSNZH1kC6QThCtkIyQrA+LzyvOy86sDq2OuI4ZDhoN2o36zhuO+49bj7rP94/3kdoRupGbEVtRXBIc0vzTHNNcE3eTl5q3m1eb1vyx2NFY8NhP1u6VjlVuVQ5VDtQvVA+UEBSRFVLXEtgSOM=","想":"rE4rTqlNJkumSCdFp0AnM6cuJDSbPhNHkEcPR49FD0QWPB8toyaaJhcmliUUI5QhFB+VH5ogGiCmH6YUJhIlDqUOJQynDCkMrA4uD64Rrh41HjgduR06HT4gviI+JLskriWuKa4pMCk5Lz0zvTU9Njo5uTk4OTIzrjCuSy7Oxk1FTcNMQErASEBHQUPBQcAcPxc+Fb4UPhLAEkISxxXgE2ITZRblF2UZZBrjPmZB5kJmRGNFyEbISkjNyCPcIdwax5vIMdwv3CjIqcg/2z7cNsi37GNqY+hgYljaUlhQ2E9YTltL3EtfS+pWcVxxYG3jxV5EXsJbPle4UjZQtk82TjhLuks7Sz9ORVNKV0pbx11G3pNsEmyRbA1qjWgNZ45lFVuZUBpOm04dTiBPoFEgU51cFuzOcDxws2ooZKVWJVSlUyVQqVAsUK1TLlmxXjdny2dUZ9RnUFrQWFBV0VVTVVhdYGjgamBrXG5V8A==","我":"6nFkcVZh0VhIYb1nOWm4aTZptmg2ZrlkR1rOUUlIxTaxN7JGOUNAQcJBREHEQkRDwkVAR7JNMmSyaTJsLm8rb6huI2sZYplgGV6aXhxeJGOpZalQKVChUxlWllYSVJBRD0+PTg9NkU0XTalIqTcXOJU4DziOMQ4wjzCUMakvqSQdKJgoFigWJRwjKB42FjcSuBI5ErsTPhe+GT4aPByxIbEvxC5CJEESQA8+Db4MPgvAC0ELwwtJDMkPSyTMLmQsZyvoK2kr6ixuL+4xbjPqNM41UEHUSllE3DxdOt043TddNd41XzXhNmY55jxmPORAXkrYUl5f6GdoZ+hn6GdrYOxXbVJxUvFZcWfvbG7x3ipdKtwpViHQHU4bzhpOGVIW0xZUFlkZYyPjJGMn4Slfqg==","才":"zXJLckNtMmKyXzJetF41XrhfQmTKZkozyjPKNEc4xTvAQi1Xk2MRZA1kDWGRXy1OvDlELsYrmS4WLhMsECeQJhAlkiUSJRUmlybKI8oTShDJDkgMyAxICsoKSwrNC1MN0xDTImYhaCDpIGogbSNwJvAncCntKdMq02bTa1NtT/I=","托":"oXEdcRBjkGEQX5FfEl8ZZJ9mn0oTUpBSD1IMTwlMiUsJSotKEUmfQp8uFS8SL5EvEC8NLAspiygLJ40nDyiRKBIonyefFR8SnRAdD50OHQ2fDSANog0nD6cSpyasJi0mMCSxJDIktCU4KLgqOCy0LKcupz4vOrM3NDe1Nzc3tzg3OTQ8L0AqQ6lEp0WnZadqJ20j8d1tWG1Rbc9sSWnJXslDOEe3RzRHsUIwQbBBMD+yP7RANkDJPMolRSc7KbopOCm4JzgmvCRQHNoUWxNdD2APZBXkF2QY4xlYH9Ih0jrmNmc1azPsM20z7jRzNvM5czrwO9FC0VxRYFNkWGViZWdkaWFsVW1L70tyS/JZclxxZW1rY+0=","把":"kGEQX5FfEl8aZJ9mn0qdSxtMElGQUQ5Rik0JTIlLCUmLSQ9Jn0KfLhUuEi+RLxAvDSwLKIsoCyeNJw8nkSefJp8UHxGdDh0NnQ0dC58LIAuiDCcNpxGnJiglLCUvJLAkMSSyJTYntio2LLMspy2nPio9Mzi0ODY4tjo2PKdFp2WnaidtI3EfcRltEOLUbEpswWw8azdlt2C4IDgcNhi2FzYWuBY6Fr8Z5BZmFmkZ6RppHGgd5jpoPeg/aEBmQcBDv14/YEBiRGTQZGZk6GFqX+xTbkzwTHJM8lJyXHFl72hr7NM73TrfHtOfwDzLO8sfwKA=","摆":"uybEJsMZupnLJtMl0xjKmdol4yTkF9qY7G9qb+ltZmniZE9oOGy1bDJsL2kuZq5lLmSwZDJktGQ2ZDdkuGRAWMVOtU8zT7JOLkuuSC5Hr0cwRzFItEg2SMpGyj09Prs+Nz61OTQ4tDc0NrY2ujbKNcosuy07MLkwNzA0LjQoshkyFzATsBMwEbIRNBG5E+YQaBBsEuwUbBZrF+klbCfsKWwr6CvSLNI1YTRiM2Qz5TRpN+k5aTvmO9I90kbnRWpEbERtRO5Fc0fzSnNM8EzPTkdawmNQYd1eWVrVVVRUVFJXT9hPWk/mXXFp8WpxbG7vn3AdcBdsEmcOYY5gDl+QXxBfGGOdZZ1LmU0SUpBSD1ILUAlNiUwJSwxKEEmdQ50uEi+RLw0viykLKYsoCyeMJw4okCidJ50UHRGbDxsOmw0bDJ0MHgwjDiUQpRGlJigmKyUtJa4mMimyKzItry2lLqU+KTwwOLE4MzizOTM6MD2lRqVkpWglbCDw","播":"ux09HsAhRibGJ0YoxCpEKsMrySrJG0Kc1SpUKtQpVCnWJl4d3hneGF4Y3hdYGdAa0CpSqrVFN0a7R8xGTEbMRkhEyEJIQUk+yThJOEk4yDvIO8g7Rzu4RDfFu3I6cjVvtW01arVotE40SrNJM0izRy5KrEoqSqpIKketRTs7wzE2MrQyMjKwMS4vriwuLK4spS2lPic9LDowN7E3MzezOTM6Lz2lRaVkpWglbCBwn3AdcBdsEmcOYY5gDl+PXxBfF2OdZZ1LElGQUQ9RC08JTIlLCUoMShBInUKdLRMuki4OLowoDCiMJwwmjSYQJpEmnSadFR0SmxAbD5sOGw2dDR4NIw8lEaUSpSUqJSwjLiOvJTMnsykzK7AsMiyzLL8rPyu/KjoltiI1IbUgNR+3HjgduB02HbUdMB2wHDAathlKFd4PYA5iDOMMZAxoEWgV4RdhF+IXZBhmGuYcZhzmHWMiXCjZKVkq2CpnKegpaSjqKGwocC3wLXAv7C/WMGE48D91QfVCdUP0RHFH70dtR+ZDVDnQNVA+0ENQRc9G40VlRWlJaUpoTOZkaGfoaWhqZWu9bL1uPfLRVd9U4EzRzbxWyVXJTbvO0GTeZN9b0du9ZclkyVy83A==","收":"6GxeY9JUTVw3brRuMm4ya7RpQl/NTUZDwTc7QLZFNUa0RjNGs0QzQ7U/PTLEHkgSyA9IDsgNSAvKC0sLTw1SEdIRUhJOHson4yVlJWkk6iRrJG4mcCnwKnAs7SzkLV9A101kXfNodGl0a3Jtbm9s761xLHEnbqdsJ2soZKhiqE4UWw9bjloLV4pVClMOUpRQlCAUHRMakxoTGJUYFhiYGR0anRycTB5LJUioRqgUKBInD6cOJw2pDSoNqw0xDrERsG0w8dJGVzvaLcYuxi9LvA==","新":"3nJbclhv2G1YbFhp2TjMOUpcumw6bDltOG63bjVutWw1a7hoPWBEQ8QqRCFCHMIcQhrEGkYayx1WGN0TYBBiDOMMZAzmDmkR6RRpFlQhzCNML8wxaS9rLm0u7y9zMvM0czbwN+E44W5h8pckEySSIhAgkB4QHJEcEx2VHRcdoxyjEyMSIQ6hDiEMowwlDCkOKw+rEascNhs4GrkaOho+Hb4fPiG7IrEiMiKyIzcltyc3KTAyrzM5MjsyPTK+M0I1wjdCOb86qzurQ7NCNEI2QjhBOkE/Rb9HP0i7SatKq2WraStsKHCmcCRwoW4WZpZjFmKYYhliIGajZ6RKHUqWSxJLkEQQQ5FDFESWRKNDozuSPA88jTgMNow1DDSNNBA1kjWhNCA0nzIdLpkpGCiYJxgmmSUaJJqkt2A1YLRdM1iuUS1RrVAtT69OMUw0TLVOPVi9Wz1duV844ItoCmiKZgpljGMXVJdQF08XTZlNGU2bTiBQoFIgU59UGF+PZg3onSQfJKIpJi6mMCYxpDMjNKI0pjMuKa4kLiOvog==","方":"sV8xXbNdNF1BY8lmSWbJZlBY0kC4QTJSpl8caZNuEG+Pbw1vjW4NbI9rGWMsSrA8MzS0LJUuEy4PLI4oDSiNJw0mjyYSJpUmFia5JLkVORM3EbcQNw65DjoOvA5CD8ISwiRmImkhaiHsInEk8SdxKe4pviw9Mbo51ThZOF063TxdPVw/3EBZWNNpUmxNcUlxQGwx4Q==","日":"p3AkcCBsoGogZ6BlIGKfIB4cHBecFhwVnxUgFaYY2BVaFV4Y3hpeG14c219eY95kXmZbZ6loqWwp8Kg71DnVHaegqWDSX9RBqMM=","早":"wHE9cTluuWw5Z7lkuVGRUgxSik2KSwpKjEoOS5FLuUm5Pak+qUApQyRDIEGgP6A9IDqeHB0YGxSbExsRnREfEaUU2BFcEV8V3xZfF14Y2zVeON46XjtcPMI9wknlSGhHa0bsRm1G7kdzSvNNc0/vT8JRwm5C8acl1SLWGaYbJqCoN9M11CqnrA==","时":"1nBQbUNjw2FDYMVgRmDJYVBk12bXMb0yPDO7MzcztjE0L7MsMyyzKzMqtCo0KjcruivXKdcWVxNUD9QOVA3WDVgNXg9fEd8T3ylqKG0n7idvJ3IpdSz1LXUvci/fMGBn4GpgbV1wWnFZ8clRR1HGT0FHuz86Pjo8PDo/Ob85QDnEPk5KzkxOTc1OStGaU6hSqD2avpo2qTapIpmjmGMVYxJgkl8SXRNbk1eRIhEfEByQGxAZkhkTGZgcrBoyGrIeMh8xIbBSM1azVzNZMFmaWppgGuM=","春":"rnIscihuqGwpaallJ0ynS6dLHFiNXgpfiV8IX4heCF2LWx9Nqj2UPhE+kD0NOo03DTWONRI2kzauNTEwsi2oLSQtoiwgKaAnICahJiMmpiYnJrUlNiK3HyAgnyAaIJcalxoXGJkYHBmeGR8ZuBc4FjkSOQ44DLgLOAq7Cj0KwAtCDMIOQhPBF9cVWBVcFF4UYRZjGeMaYxzgHL8ePyK+JVEkVCNVI9ckWifaKFoq1yu7LDoxuDRlMmgxajFvNe83bznsOdI6X0vyVHVV9VZ1V/NYcVvuW21b6VlgVNhMVknWSdZJVkpWS9RkV2jXaVdrVGuxbLFuMfKvRs9EUERQQ89DTkLJO7M8MECtxbBVzVTNTK/NsWTMZMxbsNw=","晚":"l2QRY5FgEV8RXJFYkCIQHw8bjxsPGZEZEhmXG6caKhouHa4frSGsLS0sriw8H8QRRRDFD8QNRAvGC0cLyQxODs4RThLLFkkZyBnZGFsYXxxfHlUp1CrkKWgpai1qLmow50BqQ+pEakZnRtdH119XYtdjWGXeZWVlamRrY21cb0/xT3RP9Fx0YXNob2xmbeFtW23XbU5rzmHPR81HSFm7ZDJsqm8ncKdwJXAlbadrPl3ER7tIO0y4TDJKskeyQzJCsToxMLAvLzCuMC0wrDCrVC5XrlguWitamVuZYRnkuCzKK04m0yDCITwnt6uYN6Q2pSGYos9A3z/hMNAxULm6QcZASDnIMrmzmVSkVKQ9mL4=","晴":"szgwOK4zLTKtMS0wrzAvMDEwszDJL8kpvio7KropOCe3JTcjuCM5IzsjvSPJI8kduR42HjQbsxgzF7QXNxe5F8kWyRJJD0cMxwtHCsoKTApRDNEP0RZeFWEU4hRjFOQVaBfoGWgc5RzRHdEiXCJeId8hYCHhIWUk5SZlKOIo0SnRL2oubC1uLXMw8zJztZdglWARX5FcEVsRWJFUkB8QHA8YjxgPF5AXEReXGacYKxguGq4cLh0uHqxQL1OvVC9WLFeZV5ldGeCYNKUzpR+YoJlQpFClOpi74HFdcU5nzmROY89jUGNXZt1n3Vu/XL9tP3G8cTpxNm22azdmt2S4RDhANzy3Ozc6uDo5Or883zphOmU95T/lQWVn5WtlbWLxwEjdR91CwMO/Vd1U3U6/zw==","暮":"tiLEIsQiRCLEIUQgxhy1HbYhNqKtcSpwJ26na6dpJ1WmUxpcjmAMYYphCWGJYAlejFwdU6dKlkoQSo5FDkWORA5Dj0MQQxNElkQYRK5DL0EyPrI+qz4rQalBJ0EjPqM8ozkjOKIrISagIx8jnyIfIaEhIyGpI7AjLyKuIS4grh2YHhUekx0SHRAZkBgQF5IXFRiXGK0WrBQsEaoPKQ6pDSkMqwwzDDQTtBbHFUcUSBHIEEgORwzHC0cKyQpKCswKUg3SD1IQzxRgE2QTZRPnFGsW6xhrGugazBxKIMgh1CFWIVsj2yRbJlon1zZaOdo6WjxYPLo9Oz67PztAOUG5Qt5AYUBmP+c/aD9uQ+5EbkbsR9VIY1LzV3VY9Vl1WvRccV/vX+xeZFvYUldS1WZYathrWGxWba9uL/GqLtEr0iepqqs40DbQMqq0rk/RTctIskmszq5bz1nPVK7Vr2fOZs5gruE=","更":"7HBqcN9tSWa2XS9mo2sab5FwDnCNcAtwi28LbY9sGGkqYK9arVkkVKBUHFSbVJpUFlSWURZOGE2bTR5NKE2zUzZPN0i4R6hIqEkoTKVMI0wfSZ9Hn0IfQZ0qHSgbI5siGyGdIR8hpCO5IrkZoBsdGxoWmhUaE5wToBTUEFYQWBBbEF8U3xVfF9wXwhnCItghWCDaIFsgXyPfJV8mXifbP15D3kReRVxGwEc+ULpXUWLwaHJp8mpya/Jsb/DCMNUv1ijCqaYyuTG5KaWqwUDUP9Q2wbenQblAOTq5OKa5","月":"1nNSc8hqQmTCYkJhw2FFYU5m1GjUSqxMJ1+VbhFyj3INco1wDW+PbR1eJkKmKaYfJhgkFKQTJBKnEigSrhXXE1oTXRbdF9waXWjdbF1u23BZ868s1CrTG6+drUTUQtQyrjQuvg==","有":"13FVcU5uQmbCZEJjxGNFY01m02fTV7FZsW4xca5xLnErcChtqGwoayloqTwjRA9WjFYKVopUClONUCM7riaWJxMnkicOI44gDh+QHxAfEyCVILIeNRk4D7gOuAs4CbkJOgm8CkENwRBBED4ZvB7iHGQbZxroGmga6htuHu4gbiLrI7gmNSuxMdUuVy5bMdsz2zVbadtrW25Y8bJB0z/SNrK4sVHTUNNGssg=","朵":"v3M/c71yOXG5bTltOWm5UC5cnmQXaA5sjGwKbIpqCmmNZyNasUyaThlOFU4RTJBIEEiQRxBGkUYRRhNHF0e5Rbk9OTo4N7g3ODU7Nb02QjfCOsJE4UNjQ2VCZ0LpQ21G7UhtSulKx0xbWvJjdGP0ZXRl82dwau1qbGrqalNfwlHCcELzkz4mM6gkKB8oFycTpxMnESoRsBTLElIS0hZRGdEwUTFTMtoyYzFlMGcwajJtNe03bTrYOk46STXJMckZsRsxLCU6FUIQQhDA","来":"vnM8czhwuG44abhmuEssXJtlFWkMbItsCWyJawlpjWclWbREl0UURZREEUGRPhE9kj0VPpY+uTy5Ih4jGiOYIRYflh0WG5cbGxycHLkauRE5DjcLtwo3CbkJOwm9Cj8LQQzBDsEaWxhdF18XYhllHOUdZR/hH8EhwTxjOmU5ZznoOmw87D9sQelBxENQUN9ZZ17xY3Nk82VzZm5q7WpsamFk1l1JU8FKwXBB88Q7QzvDOUM4xTZSKdMiVCDVIFYgWSJcJtwnXCjaK1YvR7usOCYxoCsfKh8nIiSjJCQkKCctLDExNDW0NTQ2MTouug==","果":"vnI9crxyN3C3bThmuGC4Ty1bnWMXZg1qjGoKaopoCmaOZCNZskqSTBFMDUqMRQxDjkMQRJNEuEK4Oqc7pz0nQKRAIkAePJ47njgeNpwbHBgaE5oSGhGcER0RoxPZEFsQXxPfFV8WXhfbMl413jZeOFw5wDrAQuNAZ0BpP+o/az/tQHBD8EVwR+1Ix0lZV/Fgc2HzYnNjb2jtaGpo3mFOWcBOwG9A8sAi1SHWF8CZpSO4IrgZpJrAM9My1CjAqaY0uDO4KaWq","树":"1k9UT9RNUURMPMw7TDlQN9E3UjdVPFxI3EpcTVjP4nFfcdVpT2TPYk9g0WBSYFtl4GbfMNUxUDHPMEwszCpMKc0pTilQKtMqVCrfKd8WXxRcENwPXA3eDWANZhBoEugT6ChpKG0n7idvJ3IpdCz0LXQuci/oMGhn6GpobeZvZPGgcR5xGm6aaxprmmkbZptDm0IbQptEGkiSVA1ci1wKXIpaClkPUBc7mjATMZExDzEMLgsriyoLKY0pDyqRKpspnBQcEhoQmg8aDZwNHQ0iDyQRpBKjKCcnKicrJ60oMCqwLDAurS6jL6M3IzakNiY2L0SvRi9ILEqqSihKp0ckQaM/om0i8almKGaoZChiqWEvWjdMu0E4O7MyMjGyMDIwsy81LTktui+/N0IvxCQ0JrMmMSYvIy0grR8tHq8eMB4yHrMeyBxKHE0fzSBNIUwjzCNKLEc3xD9GQ8pLTlHOU01WyVdIV8hXRlfFVcBJOlQr5g==","次":"rkEuQK8+OSy/FEEQwQ9BDsAMQArCCkMKxAtKDMoPShFFIcMk5yFqIW4k7iVuKOQ1Xj3cPVo92jtaOtw3YS7iKsAsOjmzQDBDLsOlMiMyoTAbKJMgER6RHREcFRmWGRcZHh8qK6otKi8msqRxInGibyJupGwwZblbRE/HPUc5xzdHNkYzxjNGMcgxSTHLMlAz0DZQO85CVVLkX2tl8ml0avRrdGzzbXBw7XBrcFlhTlPLTUhYvWEzaqlvJfGSYRFhDV4LXItbC1oQWBlOpz0nPSo6qzotOq08LT4qQiJQFeE=","歇":"wT5APsA9QDzBOUonzRVNEc0RzQ5NDM8MTwzRDFcO1xFXE1Ih0SRoI+kjbSNvJm8obirtK2M94D1ePd47XjpjMOQrzixFvpoesx20FpmYmyuyKrMjmqW7cjpyunA6b7ttQWZJWVBI0TlRNk80zzNPMdExUjHUMlk02TfZOFlA2ERiW/NqdWx1bnJwb3HvcWxxWlrVT1FayGdDbD3ylmEVYRJfkl0SXBNak08TTJJLEUqRSQ5MjEwKTIpKCkkRQx40njKbMpsyGzWZNRg1FTQTMpMwky4TKpIZEhWRFBASkBEQEJIQExCZEjYQtxA6ELwTPBS8FTwVOxa5KjwtvC48MDoxpTImMyY1ozm6Nz43vzpAO8A8vz4/UbxkO2g3brVuMW4kZaRjJGGmYSdhLmSyZTNls2U3WLc/p0AoQKlBK0OrRStGqkk0ULRSNFMyVy9XrlYrUqZPI1MdWZxZGlmaWBpWH1CgTCRFpEEkQKRAnEAaQpRHFEeURxVHlkgYSRpKmkyaWitZLlivWDBYsVk1WrVdNV+yXxpgF+E=","水":"vnA5cKxnJWKlYCVepl4oXqtgM2S7ZbsUOxK5DzgOuA04DLoMPAy+DUQOxBHEKUgvyzNVLNslXiFeHOAcYRzjHmch5yRnJlU2zzpfT/Nbdlz2XXZe9GBxY+5jbWPsYlRQxDjEZcRpRG1A8IxkCmSKYgphjF8jSqoxmjIYMpcyFTISMJAsDyuPKw8qkSoUKpYqGCqtKTEpNSy1LTUvMzCzMSlRj2MO5A==","河":"pickJxsdlRgTFxMUFhGXERkRqR8qICoiKSQnp8ZhRmDIYElgU2TbZ9shsiMtI6scKxusGy0bLxuzG2kZbBjsGG0Y7xlzG/MecyDwIOQhZGfka2RuYHJdclRtRuSOMQwvjC4MLQ4pjykTKZ0xJDakOCQ4IjsgPR49Fre6UjlSNE+0TbRLNEezNzM0MTGxMDEvsy80L7oxzDBPMFIz0jRSNVE20EVTSdNKU0tQTLxNvU490rxGyEXJOLu5lGoRagxnDGWOZBBjkmAdUaZDKD+pPys/q0IrRKZPGeo=","沿":"piYlJqQlHB2WGBQXlBUUFBcRmBEaEaUaKx+rISsiqiMopp49HT2bPBQ1jTELL4suCywOKY8pDykcMSI3ojgiOh+9k2sQa41oC2cLZY1lD2ORYR1PokQkQKZAJ0CnQydFHlsXaBXrunI3cjNvs20zabNnM2axSzFHL0SvQy9BskE0QblE3EJfQmNE40ZjSGJJ32NiZuJoYmlfarxrvG888rxj12LZSrrLqkIoQqhBKECqPjQ1tis3JjcYtRY1FbUUNRO3EzkTvhXVE1YT1xNZE1wW3BhcGdszWzRcNN00XjRkNGYzaDNqM+w0cDfwOXA84DxcPNk8UzvTNNMbvxw/JT0wODkwPyvC","流":"4kFhQWA/XTvaODw/sT8vPy07KzirNys2rTYvNrI2tTY7LsAlsSYvJislqSEpIKkfKR6qHiseLR+vH8QdxBNEEEIOwg1CDMQMRQzHDEwNzBHMHV4cYhtlG2gdaiDqIWoj5iPJJUMvvjVINNUyVDFPLE4rzitOKlEnVCdWKNgqZzjnPGc9Y8GkJiMmHR+VGRMXkxYTFRYSlxIZEqMbKSCpISkjJaaePh0+mzwTNY0xCzCLLgstDSqPKhEqnDIjNyM6H77ibl1u221UbNRj1EVUQlJA0j9SPtU+Vj5bP1xB3EPcYlxlXmZlZmllamRrYGxabVFxUfFWclfyWnJicWltbWbuyWxGbENpw2dDY8NIQ0VBQsFBQT/DP0w/zEXLaUvsom8gb6BuIG2jaihlrGAzV7RGNEQyQrJBMkC0QDxAvEU8VDFppW4j75RrEWsNaI1nDWYRY5JhHVCjRCVAp0AoQKhCKESnSSJWmWYYaBbr","浮":"rx0qHaocKhmxGEkU3g5fDuAMYQviC2ML5AxoEOgTaBXmFVAbsp2gJBoekxgRF5EVERQUEZURGBGiGyggqCIoIyQmIqbUMVIx0i9SLlcoXh3eG94ZXhfgF2EX4xhoGmgg3StXscsvSS9ILUYmwiBCH8IeQh1FG8cbSRvKHU0iTyrPLE8tzi5Mr7oyODK3MDMpryQuI64jLiIxHrIeNB61ID8rvy4/L74xO7KMMQowii4KLQ0qjioRKqA1IjeiOSI7Hj4cPhG0zXNKcz1qN2O3YjdhuGE6YUJmS2nLaUxpzGBMV8tRrVIoUqZMJkymSyZKqEosS61LyElIR0ZDxkJGQUk/yj9MP81BzUFTPdc5Oju5OzQ7sjYyNbI0MjOzMzUzuDPcMV8xYzRjN2A53jtZQdBI0UlqSG1HbkfwSHNK801zT/BP01FUWNRhVPOTa5FrC2qLZwtmD2SQYhpSoEQiQKRAJUClQyVEpEkgVZhmFmgU6w==","渡":"tC01LLYsuy2/LT8lPiO+Ij4hwCFCIUcjxyXHLNQr1SVVIlMg0yBTH9QftCE0p6AkGh6TGBEXkRURFBQRlREYEaIbKCCoIigjJCYipsVHQ0c/Q79CQD7APEA4wDS6NDg0NTG1MDQvtC40PrJGMFIqZaRtInCgcB9wn24fbaFpJl4sP6wkLB4qGaoZKhesFy0XtBnJGMkRSQ9HDMcLRwrKCkwKUQzRDdEY4hdkF2cW5xZoFm4Zbh3qHtYfVx/YH10g3STcK2QqZiloKekqbSztL20x6jHcMts6Xj3eP15B2kHIQshESMeMMQowii4KLQ0qjioRKqA1IjeiOSI7Hj4cPhG0yDvUOtQyyLOTa5FrC2qLZwtmD2SQYhpSoEQiQKRAJUClQyVEpEkgVZhmFmgU6+tx53Bcbc5jQWywcC9wrXArcCttr2s+ZshePla+VD5SQFBDUMVSSlfOWlRU2U5AUL1QO1A3S7dKN0i5SDxJvknfR2FHZEpkTGJO4k5cWNVeYGbvanFq8WtxbPBubfE=","溪":"piYkJh0elhgUFpQVFBQXEZgRGREfFSogKiMnpssrSivJKEcjRB3EHEQbxho8G7IcMxyzHDkhPyi/KT8qPC27LTktNSeuIi0hrR8tHq8dLxywHLAcrxwrHKsaKxewF0gU3Q5eDmAL4QtjC2UPZxLnE2cV5RVXGMkZSxrNH1Am0CdQKUyro3EhcSFupWw6ZcFYrlkpWSdXJlSmUyZSp1IqUqxSxFFFT8VNRUrESsRLNEyyTC9MLUorRatFK0SsRC1EL0SzRDZEt0Q/QME+OzoxNS80rzMvMjIvtC81L7syQS3BKkEowyhEKMUpSSvJLUkvwTVEN8g5UjLUL1Ut1izWLFMt0i1RLdErUSpZId0bXRpdF98XYBdjGGYb5hxmHeYdXyXaKVkq2CpZK9orXi7eMF4y3TJPPcNETkPZQldAVT5VPFg5WjlcO949aUbpSGlKZk3lTWNNYEnfR1NJzErLSU5LzkxNUM1R5lBoUGtPbU9wUXFU8VVxVu5X0VhdY/Bpcmrya3Js8W1vcexxa3Hob1ZpyVpDZ7RsKPGfPh4+FTWOMQwwjC4MLQ4qkCoTKqE2IzejOSM6IL6VaxRrkmoNaY1nDWaPZRNio0QlQKdAKECoQihGGmaYahfr","满":"y1VOTc9Ew0RCSMJKS9OSaxBrC2iLZwtmDmSQYRlRnkUgQaJBJEGkQyREokkfVZhlFeuMMQowii4LKo0qDyqULSE2oTkhOh4+HD4StcIszyvQIsKjkRgPF48WDxUSEZMRFxGkHiUgJSIjJiAmGZ/lcWJx12pRZdFjUWLTYlRiXGbjZ+ND1kRWSdVLWU/hWWJaYlzhXV9f3l9cX9tdWlvXV9RTU1PSVVBbRmfEZ0JnwmZCZcRhSF3KV0pXylhJWcdZRVnEV0JVwFJAUz1aM2axZjFmsWaxZ7FtMXGvcS5xKm8obahsKGspZqlfqUgpQag+qD0oPKo8KzyxP7w+PDm8M6o0JzQlMiMvoy4jLKQsJCwoLaotuyy6I7EjLiMqIakdKRyqHCscLR2wHbkcORo4E7cQNhC2DzYOuQ47DkAQwBLBHNAbURZRElER0RBRD9AMUAvSC1ML1QtaDdoQWhHZGmAaYxnkGWUZaR3pHmkg5iDYIdYrZypqKewpbSlxLfEucTDvMNgy1z3mPGg8az/rQGtD62bra2tt6W9n8bFhsmA6VLtFscXDPs89TzjPMsQzRLc=","漂":"tDwxPC05rTcuNa40rCgsJSoiqiEqIKwgLiCzIb0hPR29GrIbLhusGSoXqhQqE6sTMBOyE2AR4RBiEOQQZRBqFOoVahfmF9cY1yDkH2gfayFrJGol6DBqM+o0ajZoNrY5tjg2vKQnIyegJBodlBgTF5MWExUVEZYRGRGjGykgqSIpIyanxSDPIM8ZxJnWMOAw4SbXpsYxzjHPJ8WntTK/Mb4ntKiMMQovii4KLQ0qjioRKqA1IjciOh4+HD4TtblFN0W2RDNBsz8zPbQ9OD67Plo83DxdPF48YT1kP+RBZEPhw5JrDmoLZ4tmC2UPY5BhG1KiRSRBpkEnQadDJ0UgV5hlFmgU68txSnFDbsBsOGe4ZThjumM7Y0NnyGfIUa5SK1IoUCZMpksmSqhKLUuuS2hIakjrSGxIckvyTXJP7k/QUFBo0WxRb81xTPGlbCNso2ojaSllrWE2WLZUNlK3UjlSPFQ/V79YP1q4YDBnqGsm7OtpamnnZmBe2VlYWFhVWlLcUl9S6l1xY/FlcWZt6Q==","火":"jnEMcYxvDG2PbB9kqlg2Srg4Oi86IDkSOQ83DbcNNwu7C0ELwg5DD8MfQzHBO1Fd7mhxafFrcWvvbWxx6XFpcehwTWS+RjpWqGQebJRvEPHJQkdCx0BHP082Vi1aJ1skWyDdIF4gYiJlJeUmZSfkKF8x1DpLwqtCKUKnQCAzmCoXKJcnFyYbI5wjHiOfJSkwMTwxPrBALcI=","灯":"jG8Kb4ptCmyMaiBUoDihFyEVHxKfER8QoBAiEKMQKRGpFKgwMCqxJjIkMiG0ITUhOia6JzosqDkoP6dEOVi5XTlfNWK0YjJisV8rVaVNIlyXZhNrDe/AYUBfwV9DX8ZhTWXTZ9MjQSS/JD4kOSK4HTgbuRs6GzwcwBxrGW0Z7hlvGfAadR31H3Uh8SHbIlxn3GtcbVhxVXFMbUDjl0EUQZM+EjCPKQ8pjygPJZQlFiWXKBoxHD2cPhxAGME=","点":"qFcmVyJTolEiTqJNIkyhQiA2HjOeMh4woDAiMKgzuDK4FDgSNg+2DjYNuA05DbsNQQ7BEcAe1R1XHVocXBzdHWEf4SJhJN0kwCbAMdUwWTBcM9w0XDZbN9hJW0zbTltPV1CrUatTK9eqStBI0jiouuxxanHpcGFl2F1XW1dZWVbbVl1W6mNxa/FscW3wb27xz29Ob8xtR2TAXT9bv1o/WUJWw1ZFVs9jVWnVa1VsUe+SchFyDW6NbQ1rjmoWYZtZHFedVx9XIlmiWiJbH2EbZxdtE/K2bzRvs2wvY6tdKlyqWypaLVeuVzBXuGM8abxrPGw47w==","片":"03JRcs5vTW3Na01ozWTNSadLI1yaZxZsEHCPcA5wjm8ObpBrGGAfSSEvoRshF6AVHxSfFB8SohIjEqUSKhSqFyoqqizEK8QURBFCD8IOQgzEDEYMSw5NEM0SzCreKWApYyjkKGUoaCpqLeouajDnMKo0qEPRQVRBV0XXRtZJ1m9W8g==","田":"oGwfbBxrGWmZZxlkmWMZYZYmFSITHpMdExyVHBccnR7hG2QbaR7pH2khaCLjW2Ze5mBmYuFiomSiaSLswjrdOd4iwqSfPLk6uSSepsFb2lrcQcHCoVy5XLlCoMM=","留":"mD8XP5Y/FD0ROZE5ETcVN5k2liIVHRMZkxgTF5YXGBecGSgVsw00DTUMtQs1CbcJOAk6CzwOvBA8ErsTMBqeH6EzKDCwKy8qLScrJCsiLiCwIDIguSo9Lz4yvjM+NTo4uTg3OLY2NDK0MS41G7+6QThBuD84Pro8QTVIJssdwh49HrsXOxe7FzsVvRXCFkMW4xTlFGYUahfqGGoZaRvpHGY84D5fPt4+Wz5MNMwyTDHOMU8xWDTcNVw13DVfLOAc1B1OL8Q5QD07wZ5sHmmeZ5xJG0YZQplBGUCcQB5Ao0JbQNxAYEBiQ2JFYkbfY2Jn4mhial9qpmymbiZyIXIe7sJR2FHZR8LIpVO6UrpIpMnCY9dj2FjC2aZkumS6WaXa","的":"33FccVluVGpOZkphymBKX8xfTV9VZN1mXWbdZmJT4yrILEM0Oz+6Pzg/uD04PD8vSRbJEcgPSA3KDUsNzQ5SENITUhbLJOYjaCNsJewn6yprSOdhZvGabBdsE2mTaJRiky4TK5IpESeRJhElkyUVJZonmycjF6MToxIjEKUQKBAsE6wVLBaoHiUkoyYxJrMmNia4KbgquCy2XjhhuGM4ZDZlnGacaRzsnEKvQa8tm67VUlNS0lBOSkZAQj1COkU3xjdHN009WkvaTVpQ11FV0pxerl6vSJzJ","盘":"ri/ULdQeriAuIa4iLq6RUQ9RD06STB9CojeTOBA4DDSLMQsxizALL40vDS8RMJQwpS8lLKUkJR4kGyMZoxgjF6UXJxeuGTEZtRk7ELsOOwy6CzoJvAk+Cb8KRA3ED0QRvxjXF1oXXRrdG90dXSjcLV8tZCxqKmwq7ixyL/IxcjPwNNw03EHdRV1HWUtTS0dCx0FHQsZDRUbERkJGPEC5PzY9tjs2OrY5ODc8N8Q8Rz/HQEc/yj9LP8w/T0DUQdQ1rDYnQ5tMG0ucSx5Lo03aS15LYU7hT2FQYFLeZGlka2PsY21jcGVzaPNpc2vva5Vukm4Pbo5tjGwKaYpnCmWLZQxlD2aRZp5mnVUcUZtPG04aTZpNGkyaTBhOlU8S0cpl1mTYUsvTuGXCZcNTuNSmZrBlsFSl1MUtQy3BKzwoNia2JDYjtyI4ILogPCDEJEgmyChIKccqRq0=","着":"rnIscihvqG0paaloqE4iVZhcE2AMZItkCmSKYgphjF8gT6o+qzuVPBI8EDkPNo82DzSQNBA0EjWUNRY1rzQwMbEupC4hLp4qHimeKB4nnycgJyEopCi0J7UinyMaI5kfmB0YHJkcHByeHB8ctBszG7EaLBWmEiURpQ8lDicLqAspCzAPORW5FzkYuBo3G7YbOhu/G0wPzAtMCc4JTwnRClUN1Q9VEc4XSxnJGlsZXRjeGF8YYxzjHmMf4CC/Ir0mUyVWJFgkXCjcKVwrWiy7LbgzZDFnMOcwaDDqMW007TZtOOo4tTozPrFA1j5ZPlxB3EJcQ1xF2mRcZ9xpXGpaa7FssW8x8rBM00vTRbDHsFjSV9NRsNOxZdJk0l2x3w==","禾":"v3I9cjhvuGw5Z7lkuT4uUJleD2aMZgpmimQKYo1gJU6yORo6mDoTOpI2ETSRMxEykjISMhYymTIaMrkxuSAoI58kGiSaIRofnh86GNEQUw/VDVUMVwzZDlwSXBjBHsEw2y9hLmQt5i1nLWowbDPsNGw26jbGOFhN7VlyW3Ndc17yYG5j7GNrY+tjWFfOTEdFwT7CcELy","种":"pHEhcR5tnmsfZp9iH0afRB5FE1eOXAteil4JXoldCVuKWRRLnTQVNRM1kjUONYwvDC+MLgwtjS2SLhMuny2fIBshESOQIw4jjiIOIJAfGByfGSoSrA8tDa4NLw0yETQUtBU0F6YdpiwtKzAqMiqzKzcutzA3MrUypjOmNyY4pjkmOSc4qDgrODZDNkYzSrFKL0quRytDpj+mbSbx03JRck1vzW1NbE5ozknCSsJMQk+/Tz1POky6SzpIuka5LDgpNiW2JDYjuSM7I78lziTOEk4PTQzNC00KzwpQCtEKVgzWD9Yj6CJrIm4m7iduKG0p6kBtQ+1FbUdqR9ZJ1m9W8tZB40DlKtarwULOQc4rwKw=","空":"lTqUORA4kDUQNRQuGCAaGRsXnhciF6IbIh2hH7oeuhM6EDgNuAw4CzwLQQxDDsMQwx3pGmsabx5vIW0j7SRgNdw1WzVbM2Ep5CKfJxwwmDgXupdtlG0PbY1nDGaMZgxkjmQPZBFllGW5ZLlNpk4jTqNNH0qfRx9GoEYhRiRHpUfRRVREVkRYRNlFXUjdSl1M2kzBTcFkZ2NpYmti7GNxZvFocWrt6pNEE0OVQiI5qjAsLiwprikvKTIsNTA1MrQzLDofQhZGE8bdQlA3xTBDMEMuxC1EKscqSCrMLFYx4jpjO2M/YENeww==","第":"vCpYKNsoWifZJlck0iFRINEeUR3RHMsdRSO/KD2ptSo4KrsqOiq6KDonQCHDHEMcwxxCHcAdsB60ITgkuCY4JrgnNqm/cz1zOXC5bjltOmu6ZzpdulQuYJ5oEm6ObgxujG0Ma5BpJl2zUCFRIFGfUR5RGk+aThpMnUYfP589nzkfNyI3pjq6OboxpTIhMp8xHS6dLB0rnisjK6QrLCuzKjIqsCgtJakiKCGoICgfqB6jHxsoky4QMI8wDjCOLw4ujywaIKISIxGjDiMLpQsnCywQrBEsE6kXOhY9FT8VQhdEGsQaRBrEG0kSygxKCswKTQpQDFMP0xBTEdAVZRRoE2kT6xRuFu4YbhrrGtgcYCHgI2Ak3yZeJ90oYSnhLGEsXy7dOGA74DxgPVw+wj/CSORGZUZpSOlKaUtoTOhMZ1JkYGNkYGjeaFxoVGVGXMZaRlnIWUlZVV3bX9xfX1TgTcJPwnBC88I41TfXL8Kwo0m6SLpApsE=","等":"3ClbKdkoVCLSIFAe0B3QHMkdRSA/Jr0mPCa8JDwjvSFDGkkPSQrKCkwKzQtRDdEQURHOFmMUZhPnE2gTahVsF+wYbBrpGtccYCLgJWAlXamQLw4vji0OLJAqGx+jEiQQJAylDCcMKg4tEK0SLROpFzkWPBW8FT0VQhjCGkIcvx2uHjAfNSQ1JjMqsSowKq8oLCQmIKYfph6jHhwnky0Rr5ZEE0QPQ44/Dj6OPg49jz0RPZQ9FT26PLo0KjWpNSM1oTAhL6EvIS6jLiUupy4pLrotOio4KLgnOCa6JkImwirCLVMsVStWK9gsWy7bMVsy2TPCNMI7aDlqOWs57TpwPPA+cEDuwLVmNWW2ZThlQWjHacdTnFUaVRhTmFMWUpVPFU+VThVNlk0WTRlOm04dTsdMR0hFRcVERUPHQ0hDTkRPRs9Iz0zZS1xLX0rgSmJKZUxnT+dQZ1FkUs9TUGjQbFBwTHJJckFvNei2ZDRks2MuXqdbJlqmWSZYKFWqVStVOl26XzpgN+Q=","筝":"vXM7czNuJ2WnYydiqWIqYjFlumi6WaRaIlofVh5TnlIeUZ9RJFKmUrpSuksVTJNMEEyOSwtIi0YLRY1FDUUQRpNGFEa6RLo9LD6qPic+pTwiOqI5GzuaOxg7mDoYOJs3KS+yJjEnsCcuJ60lKyKnHyYdJhymHKYcpBwhIBMtkS0PLY8sDysXI5sdJBKkDiQLpgsnC6kMLQ6tEC0SqhW4FDoUvBM9E74TPxNEFsQYRBrAGq4crhs0IrQjNCS0JDUjtiE2ILcgOCC5ITwjvSQ9JL4iRhnKEEsNywxLCc0JTglUDNQOVBDQFGUTZxLoEmkSbBRuFu4XbhnrGdgaXh9hIuEjYSVeKN0oXCjaJlYiUh5QHVAb0BvLG0cgQCa+Jj0mvSY9J7spyihLKMwoTihSK1Iu0S5MM8g22TVcNV84XzpeO91CaEJrQWxB7kJxRPFGcUjuSNxJ21FeVN5WXlfbWMJYQmnCbUJvPvOrN7w2QjLGL7IwKzWmNye3wkTVQ9Y8wb3CUtNR1ErCyg==","篮":"lm2TbRBtj20PbAtpi2cLZoxmDWYQZpRmoGafWB9VnVIcUZxRHE+eTyBPplHbTl9OYlJiU2FV3mRqY+tjbGNuY/BkdGb0aHRq8OrMZddk2FXM1rplxGXEVrnXqGayZbFXp9ixT7BPK02rSStIq0YrRawxrDAsLKorKiuqKiooqyg0KLQttEs0z51LnEsXSpdGF0UYQpg2mDUYMZcwFi+WLxYtmC0gLqAyoEggy7lMN0y3SjdJO0S/PUcvxylHJ8knSSfLKFAq0CxQLU4yzTNkMecw6DBpMOoxbTPtNW036jfJOkNDOszhTWBN3kxZSVRGzUJLQctASz9NO887UzvjRWVH5UhlSWPNjy8OL44uDi0YIyQSpA4kDCcMLRCtES0TqRc6Fj0VvhU/FUMYwxpDG8MbRBnFF0oQygxKCswKTArOC1MN0xBTEFEU0BVlFGgTaRNuFu4YbhlsGtkb2RvZG1kc3SBfId8jXyRcJ9snWSfYJlQiUB/QHlAd0RzRHFEb0RtQG84cyxxFJL8oPSm8KTopuig6J74jQCDDHEIcwB2wHjgjuCY4JzUqMyotJSghqCAoH6kepB8cKJIuEK8=","篱":"xVO8Uzlatl5BXMZbxFpDWUFYwVZBVcNURNOVKpUqFioYKpoqGyq6KTomOCS4IzgiuiI7Ir0iPSG/HkEcwxpCG8AbshwzHTgiOCQ1J7QnMycuIqsfKh4qHKocpB0dpZEsDyyPKw8pkicXIiURpQ0lC6cLKAuqDC0OrRAtEasUKhWqFrgVOhU9FD8UwBVDF8MZQxnDGUQZxBhKD8oLSgnNCU4JUw1TD9ERUBPQFGUS5hJnEWgR6hJtFO0WbRjqGNga2BpgIOAiYCNdJtwmWybaJVYh0R5QHFAa0BrKG0YfwCJAI8AjQiTCJsIo3CdfJ2EmYyZmJ2gq6CtoLeUtyi9KL0wxzDJMM8o1RjfGN046UTxRP89AT0DPQdVA1ThVNVQy1DJUMdYxWDHcMl0z3TXcSVxL2UtYS1RI1EfUR1RH1EfBSL9N4EtjS2ZO5lDmUmZo5mxmbmNy4HJdctFtSmnKZ0pmzGZNZldp3WrdUsZTR1PJVUxXV2FXZFRn02dSZ9FmTmLLYDBmqGYkZqNgI1+kXyVfqF+tXzFYs1SgVKFvIXGecRtxGG6YbBhpmGWYVRhQlk2WTBZLmEsaS6BOt025SCZJJEqjSiJKH0ifRh9FH0OgOSA3njWeNB4yoTIkMqc0KDWoNqdCy0FKQMlART6/PDg/LUKsQitCq0ErP60+NTq3OTU4sDcuNq41LjQvMbExMjG/NUQxxC9ELsQuRC7DL5sxGDGXMBQslCsUK5QqEqw=","籽":"mTIXMpYuFCgPII8fDx0SHJMcFRyaJR4sni4eMBqyqTIoMqgxKDCqLC8irxwvG64aLhixGDIYNxu3HTceNCUvLiqy1HFQccRpPmW+Yj5hwGFBYUplUWfRZ1Jn0lhSSdBBu0I4QrdBND60OzQ6tDowOqY6pj+mQCZAKUA2TrZQNlIzVbJVMFWvUypMpkimbyZxpHGicR5wnmwebJ5qH2efTR9In0gfSJ5JHU2VVxJbDWGLYQphil8KXotcFk2cO5A7DDuKNgo2ijUKNIs0DDQONZA1nzSfFR8TnhGeEB4OoA6iDicPpxKnNDEzMjI0MjY0ODe4ODg5tzo3OrU6Njq3Ojk6uzrPOU0xyy1KLMorSinNKE4nzydQJ9IpVyPcG8IdPh07GLsXOxW8FcEVQxXiE2UTaBfoGGgZZhvmG18n1TBWNNc5bDhvN/A3cTd0OXY79jx2P/M/2UBaS9pWWmDaZVnx","红":"uWY1ZrNfM120XTdeuV7OXc4pwio/Kr8pPCe7IzsivCLBI98hYiFlH+YfZx9qIm0l7SZtKOko1inWXedca1xtW29bcl50YfRidGNy5JVqFGoRZw9kj2MPYhNhl2ApWbJWOVO6UztTu1Q7Vxnql1EWUZVQEUyRSRJIk0iYSJlIHkGiOho1kjEPMI8uDy0RKZMpFCmWKh8dIxOjDyMNpA0lDacOLBGsFCobnS4jMaYzpjMvJq8iMCEwHbEdMh2zHjghuCQ4JbgmLTijRzNEtUQ4RLhFOEgoTRnR","约":"33BacMpjSGLIYEhfyl9LX1hl3WZdZt5mZFPkKcQsPjU3PLY8NDy0OjQ5PC1HFMcQxw5HDMgMSQzLDlEQ0RJRFEohySTmImkibCTsJuwobEnoYmZqYvDUU1NT0VBKRcI9QDzAOkA5RDfEN0Y300VZTNlOWU9W05RqE2oQZw5kjmMOYhJhlWAoWbFWN1O5UzpTulQ6VxjqllEVUZRQEEyQSRFIkkiXSJhIHUGhOhk1kDEOMI4uDi0QKZEpEymVKh4dIhOiDyINow0kDaYOKhGqFCkbnC4iMaUzpTMtJq4iLiEvHbAdMR2yHjchtyQ3JbYmLDiiRzJEtEQ3RLdFN0gnTRjR","翻":"lR8XIJojHieeKR4rnSwcLJstHi2gLKAeHJ+pLCksqSspKi0lMB6wHDAbsBorG6ccpyworKNGH0WfQh9BID6gOyA5IDmfOx4+k0UTRZfHxzpFOsQ4QDM7LbssOys9KL4oQCjHMEozyzTLHUAevh48HjsdOBq4GDgWuRY6FjwXvhdOFc8VURXSF1EW0RZRFNMUUxRVFdcV5xNpE20V7RhtGuxn7GpsbGhw53BkcFZl1mNWYdhhWWFgZeRm5TZkN+M4YTrgOl86WjLWLlQsVCpXKNgoWijkM2Qz5TTlG1kc2BxWHFUb0xlTGdMYUxnTGlMc0lBYTeA9YjrjOmU65TxlPWFIXFRaVtlWVVbSVNJm0mlSa09vzW9JbzxjvGE8YL5gP2BGZMplyz9KQclER0lBVT9Xvlc8V7tWt1S1YzhnuGg4arVqmWqZbhlxl3EVcRJukmwSaZJmkU4QSg9Hj0YPRo9GD0aMSYxJi0kKSopKCEqISAhHikUVPZwzkjQPNAsyii4KLYstDS2RLRItmS0YLJcrFSiSJREkkSMRIpEgEiCSIBIgkSAOII4eDhySGzAUsREyELMQNBA4FbgWOBi3GDQZshozGrQaOBy4HzghsicvKq0sMiuzKzUrtis5KzwvvDA8MbkypzOnMyozuj08PzxCOUU3RSw9pzqnRCdFpkayRTVFOUk5SzhMuFE8T8Y/SDzJPEo8yz3LN0o4yTlIuqdUsFSxTKfMmFWgVKBNmM2nZK9jsFqn2plkoGSgW5jb","脚":"01tTUNM9Uj7QPsE/PE+5VztXQ1TGU0VRQ01BScFIQUdERUdFSEZPUtFXUtrbR1tH3EddR2BJZEzlTGZM5yDbodhxWHHWcVJv0mxSa9JpU2nTXlJf0WBPYc5hTGHLXslZNWGyYS9hrV4rXKtbK1ovWrBaNE+4P7FAL0CtPis9qzyqZatoK2snbqVuIm4WY5ZhFmCXYBhgH2OjZKNJmUkYW5FmD2sLcIpwCXCJbgltimkOXxNGky8TGZEUkRIREZIRFBGaFKUTLBOsF6saqzkrOaw5sDk1Obo4uiu0KzMrLyguJq4lLiSvJLQkuiS6FToTuBE4ELgPOA66DjsOQRBCEcITwiNHI0kiyiJMIlAm0CdQKcwpwirCOEU4SjdNNk420DdSOdM6Uy/TIVMc0RlRGNEYURbTFlUW2hnpGGwYbxvvHe8fbkBsUGlV51VjVd9QXEzbSttuW/GaKqMqoxqam5pCo0GjMZoxGjUavw==","自":"pHIich5unmweaZ5lnCgcJBkgmR8ZHZwdHR2kIK0fNxK3DjcMtww3CbkJOgm9CkINwhBCEjkdtx/YHVwdYCDgImAjXyTcYF9k32ZfZ11op2mnbyfypTXWM9YlpaimStVI1Tumvadh1GDVUKbS","花":"129Qb0ZtQGfAYMBUM1qxWi9ar1kvVzlSwE3AOEA1vzM/Mr8yPzDBMEIwxDFEMcUxRDHEL0QtxiW1JrYuNjG0MTMxsjEzMrQzNjS2NjY4LEOrRatvK3KociZyIW6hbCJnomKiTBtTkVkPWo5aDFqMWAxXj1UbSyw2rTItL68vLi6uLC4qrikuKK0mlycTJxElDyGPIQ8gkCARIBMglSCsHyoVKRMnEacQJw+qDzIPshO0HsgdSRjJFEkRSA7IDkgMyQxKDMwNUg/SElIX0BxkG2Ya5xppGuobbR7tIG0i6iLNJEsrSDHGMUYxxTFJM8k1yUhaPds4XDXdNV414DdkOuQ9ZD7jP1dJyVDJXklhyWNLZtZmYmZpY+tUbE7uTnFO8VtxYHBo7Wpp7w==","芽":"sykxKS0mrSQtIa0fmCAUIBEeEBqQGhAZkRkSGRQZlhmsGCwWKxGpDygOqA4oDKwMMww0FLQXxxZIEsgPSA1HC8cKRwnJCUoJTwtRDtEPURDPFmMVZxRpFOoVbRftGW0b6hzNHUshSCjGKEQoxCZEJMUhRh7GHrUfNiW2Jjapx3NHcz9vMWSxYjFgsmA0YD1mxmnFSTJdl2YQaI9oDWiNZw1lkWMZX6FbMVK8RyZIJEmkSSNJokkeR55FHkShOyE5ITchNaE0ITOiMyo0qjgqOKdBxT/FMKIyHTKbLhosmisaKpwqoisjK9YoWShdJ94nXyfgKGQq5CxkLuEuzS/NP+I+ZD5nPGo8bT9vQe9Cb0TsRc5GTmjObE5vS3JI8w==","草":"v3I/cr1yOXC5bTlpuWa5W5NcDVyLWAtWi1YLVI1UD1WSVblUuUysTKxNLFCqUCdQI02jSyNJo0cjRqI7IS4eK54qHiihKCMoqCrGKUQpxCZEJkUlxSTGILQhNSa1JzUpsikwKSwnrCWsIZciEyIRIA8cjxwPG5AbERsTG5UbqxqqFSoTJxCnDycNqg0yDTMVsxnIGEgXSRPJEkkPSA3IDEgLygtLC1ANUg/SEFIR0BhjF2YW5xZoFukXbBnsHGwd6R7NH0skySdIKMcp1ShZKFwsXC1bL9hEW0fbSFtKWErCS8JT5FJnUmpR61FsUe1ScVXxV3FZ7lnCW8JvQvKqONI10i+psqtF0ETRPKu+","萤":"wVLTUtVHwcinU7lTuUimyZJGEUYNQ41CDUEROxUulyoXJ5onGycfKZ8rni7oKm0qby3vLm8vbjFrNuc5YEHdQV1B3UFeQ95EXkVeRttSX1XfVl9YXFnBWsFlSGXWY1Vj0WBPX89dT1xSWdNZVFlhYeppbGpsbWlx6HFnceVwYWzdaTtul28Sb5FpEGeQZxBmkmYSZhVnmWczZrlluVqoWqhbKF6lXiNeH1ufWR9Xn1UfVJ5IHUYbQptBG0CdQB9ApUK5Qbk8OTo3N7c2NzW5NTo1vDVBNsE5wUHXQFtA3EFcQNxAXD9hOOQxnDUWxrMrMCssKKwmrCKXIxMjESAPHY8cDxuQGxEbExyVHKsaqhUqEycQpw8nDaoNMg0zFrMayBlJFMkSSQ9IDcgMSAvKC0sLUA1SD9IQUhLQGGMXZhbnFmgW6RdsGuwcbB7pHs0gSyVIKsYqRCrEJ0QnRSbFJcYgtCE1J7UoNas=","落":"vXI7cjdvt224ajhotlo2V7VWLFmqWSdZp1gnVqpVOU7FREBBujw1QCxGq0YpRilDq0I2N74qPylAJMEkQiTEJUYnxylHKMcnRybHJcgftCC1JzUqsyoxKiworCasJCwjrCEWIpUiESKPHo8cDxqQGhEaExuVG6saqhUqEycQpw8nDaoNMQ0zFbMZyhhLE8sRSw9KDMoMSgvLC0wLUAxUD9QQVBLSGGMXZhbnFmgW6hdtGe0bbR3qHc8fSynIKUcpxylIKsgrSCtHLEUvxS/aLl0uYDLgM2A0XzXdOFg+0kRfTPFQc1HzUnNT8lRvWO1YbVjsWFtSy0lET7tTvlTZUl1SYFbgV2BYX1ndZmBp4GtgbF1twG3AbkDyqDonOiA0mS8XLhcrGiibKBsoIiwsNCw2KbrLQFE71TW/Nr83Rr2RQQ9Ajz8PPhE6kjoTOhw/IkQkRiRJIUwfTBjHmG0UbZBrD2qPaQ9okGgWZaVOJkuoSylLqU0pUKFhHGsZ7b9m1mbXWr7b","葵":"xitEK8QpRCfGH7QgNSa1JzUpsikwKSwnLCOsIJciEyIRHw8cjxsPGpAaERoTGpUaqxkrFyoSJw+nDicMqgwyDDMVsxnIGEgUyRBJDkcMxwtHCskKTArQDFIO0hBSEtAXYxZmFecVaBVsGewbbB3pHc0fTCNIq5RyEnISb5VuL2S1WKBZHVmcVxlUmVMZUZtRG1EeUqFSuFE5TblJMkmwSSxJqkUiSxBUjlQLVAtRjk8bSaRBID2cOho4mjcaNhwznjMgMyk6qjswNbMxIzKiMiAyHS8bLZssGyudKx8roSsjK7cpuSk6KbwrPiy+LT4tvy1ALEMsRS/IMlMq0yVUJNUkVyTYJVsnWyzPNs44UDrSPF4y3i5fLeAtYS3iLmYw5jNmNF482UBhRe9KckvyTHJN8U5uUuxSa1LmUE5FvzI+Mb0wPTC7Mzk2MT+uQi5CsUJIQElATEBPQlBF0EVQR81IwkhCS8BQWU/aT1tPXU9gUWJT4lRiVt9XxlhSZOlqa2rrbGtt6m5ncuVyYnLcbkdlvVk3aKRuGfI=","藏":"5i1lLV4o2SZWJdYjViJXH9kfWh/fIWom6ihqKmet7XFrcWZvXGbYXVFmymxHb8ZvRG/EbURsxmpOYNRVTUbKMqw0LEcqV6ddI2mdbhtxmnEZcZlvGW6abSJeo1CeUBphkWsRaxBsDm2NbQxtjGwMao5nFF2WUZRRD1GNSwxLjEoMSY5JEUqTSqRJJEakQh5DHESbRBZElj8WPpcyFy+VLZUsFSqXKhgqmiseLJ4vnTykPCQ4JDEiLKIrIiqkKiYqrC3JLEgrRijGJ0YmxiZGJUYixh+2ILYnNiq0KjEqLieuJa4hliISIpAeDx2PHA8bkBsRGxMblRutGqwVLBMpEKkPKQ2rDTMNNBW1GccYSBTIEUgPRwzHDEcLyAtJC04NUQ/REFERzxhjF2YW5xZoFm0a7RxtHekdzB9LJMklSibLJk4mUCjQK1krXCndKV4pYy3jL2Mw4DHRMlQ/2UxbRl473jpeON44XjbfNmA24jdmOeY8Zj5fUNxVYmLqZ+tna2frZ21gblRwUvBSclJzWfNec2rxbnDxs2cxZy5krmMuYi9frz8vOy43rjcuNbA1MTW2OEM3RTZHNks5yztLPEk9wj3BRMZDSUPLRktGS0hKSclQS1LLU0tUSFXCVcFdRlxIW8hbSVvKXE1ezWBNYspitmO2ZDbntkS7RLs9tr62UMJPw0m2yrZdu127VbbW","蜂":"kGYOZgtjCWCJXwlei16MXhBenVqdSZlKmUoZTpZOFU4RS5FIEUaRRZAwDy0OKY4oDieQJxEnlimdKZ0XHRUbEpsSGxCdEB4QoBElEqUVpSitKDAoNCq0LDQtMy6xQjNFs0YzSDFIpUmlWKtWqE8oTK1MMEy2XzZgtmE2YjNlsWUwZS5jrVwgYRHm0SZWIdkcyB5NpKVCqUKrL6WvmEOdQp0wl7DTcdFxTW/NbE1sTmjOX7xgOWA1XLVaNVm3WThZu1k9Wc5YzlLHUkRSQVG/TT9Nv0w/S8BLQkvES85LzkbCRj9GPEW7QTtBu0A7QLs/OkC5QDRCs0IxQrFBMT+1PUI1zCtHJ8MiPig2LLUsNCy0KzQqOyJHEccMRwrJCkkKTQxQDtAQUBHMFt4VXxXfFWIVZRhlGmMc4x1dJdcrYjPxOXQ5dDxvQG1A6D5dONIwRzm8Pzw/vD8+P8A/Qj/OP045TDfMNkw1zjVPNVU2VjjWOtY+YD5jPeQ9ZT1oP2pC6kJqROZE1kXWS11KYEliSWVMZ07nT2dR41HWUdZY51dpV2tWbVbuV3Ja8lxyXu5e1l/Wblbx","蜜":"0V1LXcFdwWZGZlBl02TRY09iz2BP3pYtFS2UKxEqkSgRJ5MlFx2ZFRkTGhKdEiESoRUhFqAYuhe6EToPNwy3CzcKuQo7Cr0KQgvCDsIW5hRrFOwXbRntGW0aaxxmIl8n3idcJ9wlXCRgH+Ecnh8ZrY9KDUqNSA1GkUUjQLI5LDOpLKgpKCauJi8msCkzMLk1QS9LJMsgTB7NHk4e0B9UIdQkVCRQK0c0wDhHO9I7VTvVO1U7UzZRMdEwUS7SLlQu1jFZNV883z1fP1pC1kJBQrk9J0WVSRHKvy4+LrwtNyizJTEkMSE0H7UfNh9DKMMqQypBrpo9GD0VOpU5FTiWNhswnigfJqEmIiYlKKUpJSuhNBy95zpmOl8z1y1VLNUrVSpYJ9knWidhK+YvbDNsN2i66HBncGJs3mo8bp1vmm8Wb5ZtE2uTaBNnlGcVZxdnJme5Zrldql6qXiphJWEhX6FdIVuhWSFZoE8gTB9Kn0kfR6FHIkeoSblIOUQ3QrdBNz+5Pzs/QUHBRMFI10daR15K3kteTF1N21ddWt1bXVzcXFtc1F1YXuRlaGdsauxrbGxq8MFX01bUTsHPqVe5V7lPqNA=","让":"n2sdaxlpFmaWZRZkGmOdYZ88lT2SPQ89CzmLNws1jDUPNpE2EjYjM6QzJTMpNik5pzqmXSdcM1M3U7dUN1UzWiZnIOurKSkppiYgHpkYGBaYFRgUGhGcER0RIhUnGiwfMCOwJDAlLKm1ajFqr2ktaKxjLGKtYi5iMWOzY8hixxdHFMYRRhHGEEYPyA9JD8sQUBHQFNA03jNhM2Qy5TJmMmk0bDfsOGw66TrQPNBhaGBrX+xfbV/uYHJj8mVyaO/o","试":"qComKqQnHh+YGRcXlxYXFhkSmhIcEiAWJRsqIC0krSUtJymq7HJpcmFr3WNSUc0yszQwNC0xrC4sLK0ssS3MK0oeSRFID0YNxgxGC8gLSQtPDFEO0Q9SHtQqZClmKOYoZyjpKmwsbDDpMNUyWUriW2Vh6GTqZ+pnbGHtWW5U8FRyVPJZcmdv8uEmYCbeJFkd1BlTGFMWVhNZE2YfZiNiprNnMGctZCtgq2ArXq1eL1+xXzJfvFy8RjdGtkYyRrBBMEGwQDA/sj80P7Y/Nj+3P0Y+ST3KPUo9T0DPQk9EzEXDRsNaSFhQVtFWU1bTV1NZRGA0555pnmkcaRlnFmSWYxZiGmGdYJ46kjsOOwo2ijUKM4szDjSPNBA0ojIjMic0pzYnN6Y5pFslWzFSNFK0UzRUMFglZh/p","走":"jHAKcIpvCm6MbBZhJUqlRKVDJUCnQCdAqUEuQ65HLkmpUzBYulu6Oyo8mD0XPRM8kTcRN5E2ETWTNRM1FjWYNbo0uianKCUopCcgJKAhICCiIKcgKCC6H7oSOhA4DbgMOAq6CjwKQAxCDsIQwh9THlUdVx3YHlwg3CNcJNklwibCM+AyYzJlMWcx6TJsNOw3bDnpOcI7wkjUSFdHWEdaR9tIX0pfTttPwlDCXldl8Wd0Z/RpdGn0a3Jv7m9VbbtkLl+kWhxnj28M8A==","赶":"1mJWYtRiUGDQXVBcUVfRU9E8yTxHPcU9Qj0/Ob44Pje+Nz44vDiuOa1ENUQ4QzlDukQ+R75JPkq7S61MrVpGZfBmc2bzaHNo82pwb+1v7G9CbK1jIl6aWBdgDG+JbwhviG0IbIpoD2AWSZZFFkQWQpZBFkCXQBhAmkAgQqBFH0qdUSFUpVemOpc6FTuTOxE7DjgMNIw0DDOOMw4zETOTMxQzpTKlJ5onFieTIRMglSAVIBggmiAbIKUfpRUlEyMQow8jDaYNKA2rDy0QrRKtHzQeNh23HTgduh89Ib0jPSQ7Ja0mrTI1MjgxuTE5MbsyPTO+NT40vzTENdE00SDFIUMhQB4+Gr4aPhnAGUAZQxnGGUcZ3BhfGGMX5BdlF+YYahrqHWoe5x/ZINk04jRlM2gyajJtNG837zhvOu072TzZXlni","起":"7m/tb0ttt2clYZlYFGOOawtuim4IbohsCGuKZw9eFkiWRJVBFT+XPxo/nUEfQp9EHkqcUSBUpFelOZY6FDqTOhI6kToOOYw0DDSMMwwyjTIOMhAzkjOkMqQnmSgXKBQmEyKTIhMhlCEVIRchmSGkIaQTJBEjD6MOIwylDCYMKw4tD60RrSA0HzYeOB65Hz0ivSQ9JbomrSesMbcxOTE7MLwwPDC+MEIzwjVCN783rTmtQzRDtkI3QrdCN0K5Qz1FvUg9SbpKrUqtWkdm8WZ0ZvRocu/OW0RZxFDEOEQ0QjHCMEIvxS9GL8wy2jHbIUoixyJBIr8cPxrAGkQbxhvfGWUa5R5lH2Qg4jFlNOU2ZTjhOMw6zE1MUM1RTlPYU2FTZk/nRGg/6j9sP+xK7E9sVGdaXVtS2w==","趟":"7m/tb0xsJmKYWBNkjWsKbwhviG0IbIlqEViTShRFlESTQRNAlUAWQJhAHUKdRB1FHEgbTppRHlShVaE5kjoQOg03DDSMMwwyjTIOMhAzkjMTM6AyoCgZKJgoFigUJpMjEyGUIRUhFyKZIqAioBUgEx8Qnw8fDaANIg0nDygRqBKoISwhLiAwILEhNSK1JTUmsieoJ6gyrjEwMTMwtDA1MDk0uTU5Nzc4qTipQy1DMEIyQjZGtkc2STRJqEqoWUBk4mZqZvFmdGb0aHRp82px785J1kjXPc2+zFLLUkdRx05HTMdKR0nHQ0Y6RTfFN0U2xzZINs042TdcN1863ztfPF493ElfS99MX05cTs5PzlBO0sUoQyjDJj4euxg6GLoXOhY9FL4UPxTBFkUbxx5JI8kkSSXHJ0ao2ydZJ9kmWSXbI2IZ4xJjEeURZxHpE2oV6hZqF+oXZSHeJlyn11RXUthSWlJgVuVY5S/BMcFaQV2+XT5dvV05W7lYOVc6UrpOuTQ5LbgqOCm4KTgouig8KMErzirOE04QTQ7NDU0MzwxQDNIMVg7WENUq5yhpKGwr7CzsLmxX7FtsXWlhZmFkYF5cWVdX1A==","路":"x3JGcsRxQXDBbEFqwWhAUr5MOk8xU7BTLlOuUi5QsU5FQc42TDRGLcQqOTm1OTQ5tDg0N7czPCtJEckNyQtJCcsJTAnOClIM0g9SEE8YzhnhF2MXaBroHGgdZh9kJVwy2DZmQvRIdkn2SnZMcVDwUG1QW0TTPE1DwkpDSsdM4UpkSmhNaFBnUeVlaGjoaWhrZWzKbcpuSvKQaw1rCWSJZAliDmKUYZNCE0ARPZE8ETqTOhU6mDsbPJs+m1+gXqEynDIcNhc2EzOTMRQvlCwUK5IbEhgQFZAUEBOSExQTmhWxEzQTNxa3FzcZNxq0Kjctty83MDQxqTKpQC4/MT6yPjM+tD85QrlEOUa1RqlHqFstWjpWu1Y9Vr1XPVoU65wsrSquGpqc0zFZKdwfyyHIJFCuyWXdZN9SyNM=","跳":"421cbVVrUWXRYNIVUhJQENAPUA3SDVMN1Q5aD9oR2jFjJ+MjYyDlIGYg6CJrJesoaynrKmE02jnaPmtI7EttTO1NbU5qUelRZ1FfStpG2l5aYdpiW2TiZGpk62NuYO9UcE7yTnROdFf0W3RfdGdwa2ntkWoPagpmCWOJYwlhDmGTYJJCEkAQPZA8EDuSOxQ7lzwaPZo/ml6fXZ8zmzQbN5k3GDcTNZMzkzATLZIcEhmQFxAXkBYQFZIVExWZFq0VMBUzGLMZMxozG7EsMy6zMDMxMTKnM6c/Kj8uPq8+MD4zQDVDtUQ1RrJGp0enWytZNFa1VjdWt1g3WSdiE+qbLaksqxyancA6Pjq9ODkvtCozKbMnMyY2JLckOiTBL0MzxDVFL8UmRRbDFEISwhJCEMQQRRDHEEwRzBRMG8wkTETJUERfuGg0bC1vrG8rb6tuK22vaD9bw0Y4ULVQNFAxTi5MrksuSTBJs0g4RsQ9RDvEOEQ5wzlBug==","边":"7G9UbqxmI2QeY5pjFWMOZY5lCWWJYAldj1wRXJZbIVGhUJ9OHUyZShZIlkUWQxs7njcUOJI4EDiPNws0izELMI0wDzCRMBMwmy8lLqYuJy4rMaszKzQoN6c5HkOeRJ5EKkuqUCpSJVihXCNcP2FgZvBmc2bzaHNocmtv76QoIiigJRoekxgSFxIUFRKWEhkSph8nICkiqSQpJSWowktCSsNKRUrGS05Q1lPXU1hP2klbQl413yrNK0o0xjw9Tq9ZLFurWylbqVkpWKxVOUfBMsMsNS2zLTAtrSksJ6wmLCWuJS4lMSWzJcUkSB1JEskRSRHJDkkMywxMDFAOUxHTElMT0xVRHc8j4iJlImglaCdoKecpZTdjSGBXXF1VXUhTQsw=","过":"1mFVYU5eQFPAUEBOwU5DTk1U01bTKrQsMSwtKqwmLCWsJSwjrSMtIzAksiTTI9MUUxHRD1AN0A1QC9ILVAtaDVsP2xHbImIiZSFnIWojbCbsJ2wp6SnbKtxX3FtcX9hhV+HGSURJw0c+P7Y2NTW1NDUzOTC6MDswPzREOUg/S0PLREtFR8nrbl1uNWcjZB5jFmMOZY1lDGUKYopgCl6LXg1cllscVqFQoVCfThxMmUoVSJVFFUMbPJ43FDiTOA84jTQMMowxDDCNMBAwkjATMCQupi4oLioyqjMqNKg2JjoeQ55EHkSeRCVJKk0qUqlTJ1ahWyJcP2FfZu9mcmbyZ3JocWtu7qQqIyqgJhoelBgSF5IWEhQWEhgSHhYpI6kkKSYmqg==","还":"505cQdM5UTjRNlE1VDLWMlgy4zxvSO9Kb0ttTmtPac/NYExgSV9GXMZbRllHVcc1QT0vTaxNKk2qSypKrEg9OccoRihFJcUlRSPHI0gjySRMH80dth40HrIeLx6sGKwXLBatFq4WMReyF2AU4xNlEuUSZhLoFGwWbBvoG9ccUyXPKs9dT+ClKSMpoScbH5UZExeTFhMVlBQWEpcSGhKkHSoiqiQqJiap7G9fb8drMmgfZBVkDmaNZgxmCmOKYQpgi18MXZVcHFagUaFQIVCZShVIlUYVRJZCGj2eNxM4kjgQOA02CzKLMgswjTAQMZExEjGTMaUvJi8qMaozKjQoNic3HkSeRB5EnkUkSClOqVApUyVYoFwiXK5fVmfvZ3Jn8mlw7w==","这":"jTAQMZAxkjESMZMxoy+lLyYvKjEqNKk1qDYnNx5EHkSeRSRIKU4pUyVYoFwiXK5fVmfuZ+9ncmfyafJqb2/sb+tvXW8yaB9kFWQOZgxmCmMKYItfDF2VXBxWoFEhUaFQIVCdTRlLmUoVSBVElkIaPZ43lTgTOBA4DTYLMguw2Se2KLIpLimsJCsjKyGtIS0hMCGyIcggyBRIEkYPRg3IDVAN0BLQIOEfZR9nHmke6x9vIe8jbyXsJtwmXSfeKGMr4S5aOtRCXUrmVGhWaFllXGJc4FpZUs9IzUo/WK5dKV6qXCparFk+T8dEyUJBO7YyNTE1MLUvNiy5KzorvCxIN848TjtSNlgs2ShZp6EnGx+VGRMXExWUFBYSGBIdFSIaJh8qIyomJikjqQ==","进":"7G9fb8drMmgfZBVkDmaNZgxmCmOKYQpgi18MXZVcHFagUaFQIVCZShVIlUYVRJZCGj2eNxM4kjgQOA02CzKLMgswjTAQMZExEjGTMaUvJi8qMaozKjQoNic3HkSeRB5EnkUkSClOqVApUyVYoFwiXK5fVmfvZ3Jn8mlw76UpIymhJxsflRkTF5MWExWUFBYSlxIaEqQdKiKqJComJqnYYldiVGBSXtJdUltTV9NCw0I/ULZYMlstXqxeK16rXCtcrVk4TrtDsUMuQ61CKj+qPSo7qzssOy48sTy8Oz03vSm1KjMqMCcuJK4jLiGwITAhMiK1Ir0ivRY9FDsRuxA7Dr0OQg9FEsUTxSHTINMUUxHRD1AO0A5QDNMMVQxZDlsQ2xLbIGAgYh9kH2chaSTpJWkn5ifbKNs6ZjloOOk4ajjsOXA88D5wQO1A20HbX1vixDvTOtMoxSlFtw==","远":"7W5abqZkIGObYxZjkGUPZY5lCmWKYApeDVyWWxxWoFCgUCBPmEoVSJVFFUMaO503kjgNOIsyCzKLMQswjDAPMJEwpC4mLioxqjMqNKk1KDalOh1DnUQdRJ1EIkcpTalQKVMkWaFbI1uoXFdm8GZzZvNo82lx7t9eWV5RW05VzlDPM8c0RjzDQz5PtlcvXa1dK12rWytarVg5TL09Pje+NLI1LDWrListrC0sLS8tsS0zLeIrYyvnKmcq6SttLe0wbTLqMtcz1zVXQtdOV1LXU1hW31ZjVmdUaU9rQ+1Db0NwSvBTcFbuWGzeuR4zHrEXMRazFjMWNha4FjoW2hRcFN8TYBPhFGYW5hlmnKYmJCaiJB0clRYUFZQTFBIXD5gPGQ8dEiIXJxwrIKshKyKqIyim","送":"415iXuFcVU/KRkJWrlwtXKxcKlyqWypZrVg2U0JHxD+1PzRAs0AxQC0+rDosOaw5LDetNy03MDiyOMY3RjLHLbktNS2zLDEpsSYxJbIlMyU1JrcmySVTFtQOVAzVDFYM2A1cD9wSXBRTItElWyReI98jYCNjJmUo5SllK+IrzyxPMs43YTZkNWY16DZrOOs7az3oPc0+zEBWRmRSaFdoWWdcZN7EJEIkwSI8GrgWNhS2EzYSORC6ED0QxBlIHsggSCFFpKEmGx6UGBMWExQWEZcRGBGaEx4WKSKpJCklJikjqexvaG9SbDFnH2OaYxVjkGUOZY5lCmWKYApcl1sdVaFQoVAhUBpKmUoWSJZFFkMbO543FTiUOA84jTINMo0xDTCOMBEwkzAUMCQupS4nLioyqjMqNKk1JziiPyBBHkSeRJ5EJEgqTSpSJVihXCNcqF1YZvFmdGb0aHRpcW1v7w==","通":"4GFeYVBW0FVQU9JTU1NaVt5Y3kjNSc1ZTVzLXEtcyVxFWsVXRlPGSbdKt1o3XrRes10vXK9ZL1WvUbAsMCkuJa4kLiOwIzEjtiXEJEMjvR88HrwdPRm/GUEZyB9OHNQXthkwGa4VrhMuEq8StBLbEF8QYhPiFGIWYBdXHs4kziTgI2AjYyNmJeYn5SpmV+ZbZl1i4aMpISmfJhogkxgSF5IWEhQVEpYSGBKiHCgiqCQoJiSpzTPeMt4qzau3NMYzxiu3rOxu625SbqllH2MVY5BlD2WOZQplimAKXRFcllwcVqBQoFAgT51NGUqYShVIlUUVQxo7njeTOA04jDILMosxCzCNMBAwkTASMJMwpS4mLioxqjMqNCg2pTodQ51EHUSdRClLqVApVKBcIlw1X2Bm72ZyZvJocmjxam/uzUPeQt45zbq3RMZDxjq3uw==","里":"lmwQbA5pDGWMZAxjjWMOYxFklWS5Y7lWo1YhVqBVHVKdUB1Onk4eTiJPpE+5TrlCp0OnRidJpUkkSaNIHkaeQx5Anj8ePpwdHBoaFZoUGhOcEx4ToxXbEV8RYhXiFmIXYRneOmE94T5hQF9AwULBTlhNWkxcTGFQ4VFhVN5UwVXBY+NiZmJqYethbGFvY3Jm8mdyae/pwSbXJdgZwZqlKLknuRqknME61jnXLMGupjy5O7kupa8=","重":"k24Pbo5tC2mLaAtmjWYRZpRmuWa5XSNeHl6dXRpamlgaVptWHFYfV6FXuVa5T6lQqVEpVKdUJlQiUiBQoE8hTKFKnzceNB0vnS8dLZ8tIC2mL7kuuSiWKhQqkygPJY8kDyKRIhQjliMXI7khuRw0HCYdnx0aHZobGhmfGD8U0Q9UDlYL1wtYC1sPXRLdE10WwhrCIOEf5h5nHugebCHsI2wl6SXBJ8Eu2C1cLV4xXjJeNNtIXkveTF5O3E5ZTsFPwVbWVVhVWlRcVN1VYVfhWmFc3VzBXcFlZ2RqZOtkbGRvZnFp8WpxbO7swTvVOtU0wbWnPLk7uTWntsFI00jUQcHBqEm5SblCqMM=","金":"lG0SbZFsDmmOZg5lj2UQZRJmlWa5ZblKoEwfTBtKmkYZRZlEGUObQxtDHUSfRCBEuUO5OK44LTgpN6gzJzKnMiI2nDoVPwtEikQIRIhCCECLPiopuhA7DjsJvQk/CcMNRQ9FEcEWWCryOHQ59Dp0O3BA7kBtQOw/VDG9HDQnqTEqMaoxKzGvMUovTS7NLk4u0C9UMtQ0VDbQNsI3wkJZQVtAXUBgQmNF40ZjSN9JwkrBZWVkaGNpY+tkb2dva+vryWRHZMdiR2FOWVNP00xTStVKVkrXS1xO3FBcU9FeS+SvZC1krGInWqFTIFIgTyRNpE0mTa9YNF60YDRhMOQ=","铃":"2HFXcdRtS2PCWUFYQVZEU8RTRlPPXFhT3krCTEBMv0w9TLtKOUi5RTlEukQ6RD1FwEXjQmVCaUVpSGdK5U1fVtRhXWrdbF1uW3BZ8cY2RDbENEQzRjDHMEgwzTJcOdw7XD1ZQVdBTrruQG1A7D9cMc8gSSk+NzY+tT40PrQ8NDu3Nj8tSxTLEMsOSwzNDE4M0A1VD9URVRPSGWAs8jlzOvM7czxvwJ9tHW0ZZxllG2SeY55LlkwUTJNMEUyQSwxIjEUMRI1EkkSeRJ43mjcXN5Y3EzSSMREzjzQMN4s3CjeKNQo0EygcFJwPHAydDB4MoA0lEKUTJRMhHKAdqRwrHDAashozGjcftyA3IrUjnCUaJ5YsFS6ULxQvlTAWMJowKy8vLbAtMC2yLzYxNjWyNqY3pkMtQzBCsEIxQrJDNkW2SDZKs0qmS6ZfK1w0VbVVN1W3VzdZtFsuYiHt","长":"jDkMOA04DzgROJI4pTelFSUToxAjD6MOIw2kDSUNKg4uEK4SrTdMNdo05jRnM+gzaTPrNG837zlvO+s8wD5FRs1OXF3vZHJl8mZyZ/Fpbm3rbettXmjRXUFQtj6tP61hOlu/WEFXwldCV8JXRFfEWERaQV2+XzRmJW4gcR5xGm8Xa5dpF2kZaJtoHmikZSVkpWSlP5NAEUCQPwy8sTIvMq8wLzCvMC8vsi0/J8oeVBbVElUP1w9YD1sSXRXdFl0X2xlPJ8AtOjAysg==","阿":"mjsbO5s7HDslQKZAJkCmPSY1ny0eLJ4qHigjH6Yam5vHYkdgyWBLYFNk3GbcIbQjMiMvIK4eLh2uHSwhpimmKqYqKzAvOq8/L0QsSChJqEkmSSJGn0QcQZo/mmwacJdwFXARbJFrEWoSZ5MeExcRFBETkRIREZMRFBGbEyMTqxItEjEVsRYxF7AYMBivGi8asBsyG7YbaRhsF24X7xhzG/Mdcx/wIOQgZGbla2VtYHFdcVVtR+O8UjpSNk+2TbdLN0e1NzU0MzGzMDMvtS83L7wxzjBRMFQz1DRUNVM20UVVSdVKVUtRTL9Nv04/0r5GykXLOL24","雪":"vkY9RjhEuEK5PLknnCkWO5M7EzuROw45jjcONo42EyuXHhgcGRuaGxwbHx2fHh8fnyK5ILoYqRknGaYZJBkhGJ8UHxSfEx8SoBIjEqYSVQ9XDlkO2g9fEd8UXxXcFsIYwiDpHWwdcCHwInAkbiXuJmI23jZdNt01XTRiKuUlwifBQ0HG2jZZNlEzRjFEMMQuRCvIK00r2i9cMNwyXLazODI4sTcqNKAyHjKeMB4soCwiLKctNjC2MzY0NbjZQlhCTj7GPUM8wzpDNsU2RzZQOFo7XD3cPlzCskMyQyY/nz4cPZw7HDefNyE3LjuyPDU9tT81QTPDn28ebxptmWgZZptmHWegZ9Rm1VykXyJfHl2dWR1YnVgdVp5WHlYiV6NX1lXWTaRQI1CiUB5QHE4aSppJGkebRxxHH0mhSdlGXEZgSWBLX03cZl9p32pfbFxtom4g7w==","霞":"xlVHVchWTVrQXVZY2dO+Nbw0ODO4MDgwOS25H50hGDGVMRUxkzEQMJAuEC2QLBUimBcYFJsUHxSfF58auRi5FaYWJBYgEaAQIA6iDiUOpw5UC1cL1wtYC9kLXQ7dEF0S2hLBFMEY6BVrFW4YbhtqIWAs3ixcLNwqXChhIuQdwR/AMkC12ClXKU8nxyZEJsQkRCDHINIhWSLaJFok2iVaqbIrMispKKInICegJiAhoyE1I7UmNavXM1YzTDHFMEIwwi5CKsUqUivXLFkt2S9ZMFizsTQxNCoyoTEeMZ4vHi4fK6ErNCy0MDQxtDEztMZKQkrBST1HvUQ9Q79Dw0NEQ9hC2jxFPcQ9Pz2+OT04vTc9Nr42PzZBNsM23TVgNWM34zngQmJF4kZiSGDInnIcchhwmG0ZaZllmT4ZOxg4mDcYNZo1GzWgOLM3Njc6Obo6Ojw5PLhFOki6STpLN0uhTKFRMlA0TzVPt1A6UrpVOle3V6FYoV2wXDNcNVs3WzxfvGA8YrljoWSgbyDyoUawRbE+ob60cjJysnAybrVtQ2fLYUhfQVrBWUFYwlZDVcRVw1U/Vb1RPU+9Tj1Nvk0/TUFOxE5dTN9MYkzkT2RQ5FFkUmNT41NeW9dhYGbvanJr8mxybPFubnHscWtx53BcbNFlRm64cTXy","青":"kDgOOAs1CjKKMgowizAMMA4xkDG6L7kppyojKqEnICWgJCAjoiMkI6cjKCO5IrkdoR8fHx0dGhqaGRoXnBccFx4YoRgiGLkWuRA5DrgMuAs4CroKOwpAC0EMwQ7BFlkVWxTbFFwU3hVhF+EZYRveHMEdwSLSIdcgWSDcJF0l3SZdJ9oowSnBL2kt7SxuLHMw8zJztNdzVXNOb0JnwmVCY8RjRWNOZ9Np01yqXqlvKXKnciRyIW+hbSFsIWmiRCJAIDygPCA6ojokOqo91DtYO1s+2z/bQVtq221bb1jzqkrTSNNCqsSqV9NV00+q0Q==","顶":"omghaBtlEVuRWhFYklgTWBtcoF6gJBQlkyUPJY0hDB+MHgwdjh0PHpEerRwwGzIasxo0GrUbOR65IDkityKoI6heqGIoZSVnIujBXD9cO1m7VzxUvFG7LjoqOSa5JjkkuyQ8JMImxiZMHcwaPBy7HDYctBgzFrMVMxS1FDgVuxVlEmgR6BFpEesSbxTvFm8Y7BjUGlQa1B1UH88m5CRmJGknaSppK+dQZ1ZnW+VbZFviWl9Z31bfT+Aswi7EWUTc6m9gZtVeU13TXFNaV1fYV1lXYFxvaHFqcW1ucWvxs3IycrJwMm60bUJlx1tKVk1GzTZNNUszyzJLMM0wTzBTMlUz1TVVRVNVz1xJarVxNPI=","顺":"u3I5crlwOW67bUdly1tOVlBH0DZQNU8zzzJPMNEwUjBXMlgz2DVYRVZV01xOab1xPPK1bTVtMmwvaa9oL2YwYrBerxovFS4UrhMuErASNxK3FrdqN+3FW0NbQFjAVkBTwFG/Lj8qPSa9Jj0kvyRAJMYmzCZQHtAc0BtBHMAcPRw5GLkWORW6FT0VvhVlE2kSahLsE3AV8BdwGe0Z1xtZHNkeWR/VJeUkZyRqJ+ooaipqK+hV6FdoWeZZY1lgVuBVYFPiK8YtyFhI2+twanDpb2Fk2F1WXFZZWVdbV95ZY11wavBscG1t8KZbJFsgV6BWIFUhUaFNoSQhHyAeoB0gHKIcIxwnHSkfqSCpWCnbim8Jb4ltCWyJaxFakkITN5MskyATHJIbERqRGREYkxgTGJUYGxmbHBs4GU+XVxNljmwL7w==","颗":"qyO1IrYaq5ubM6QypCqaqqsytDK0KaupmiSkI6QbmZypcidyI2+jbCRnpGEkVqRRIViXYBNkDGmLaQlpiWcJZotkGFehSJRJEEmPSAxHi0MLQY1BDUEPQpJCpEGkOZs6Gz6ZPpc9EzyTOZQzFDGTJxEYEBWQFBATkhMTE5gVuRM7Ez4Wvhc+GD4auzI+Nb43Pji7OKs5q0G4QDtAPj8/P8BARELERERGwUerSKtKK0otSjVPQFjAWkBav1s9X7tfOl+4XTJWq1GrbyvyyltIW0RYxFZFUsVRxCxDKEIlwiRCI8QjRSPLJc4lUCFUGtQZyBpGGsUaQBq+FT4VvhQ+E78TQhPDE2gRahBsEO0RcRPxFnEX7xjbGVwZXB3XJOcjaSNsJmwoaynrKupV6ldqWudaZVpiV+JV4lDjKssszVhN2+1xbHHrb2Rm215aXNpbWlpdV95XX1dhWWdec2rzbHNub/G6cjlyuXA5brttSGXOW1FWU0bTNlM1UjPSMlIw1DBVMFoyXDPcNVtFWVXWXE9qvHE78g==","风":"oGQeZJ5jHmGgYCdaNUu7QTI2qCsoKigpqSgqJawlrSUvJr85RDDGJ0clxyPHIkcgySBKIFEi0SVRJ0g7xUFOTNZZV1rXXFde1V9TYNJgUGDOXklUwEg9TLpRMFyjYyHkinIJcolwCW+MahdbmkYcNpwcHBkaFRoUmhMaEpwSHRKkFNgRWxFfE98VXxZfF946XlnqZ2pn62dsZ/BVcFHyUXRR9FZ0YfNrcnHtcWRx3GJVUtU91hmlHCUso0AhU5lhFGuNcAvy","飞":"0mhDWcBBPTG9G5UgFCCSIBAgDR0MGYwYDBeNFxAYkhgWGJcYQBPCE0QTSBZIGccaRxzHIkcvxzTGNVoh2xxbGN0YXhjgGWUc5R5lH+QhXSrSM1Qz4j9pRWlJZE5iTuBMWkTNOcw4STrHO8g7TFrfZWBm4mZiZmRmaVhsTu5OcE7wUnBZ7WRrbGdwXnBV6w==","！":"oGgdaBljmWEZXhxaIlomX6ZiJuihVR9VG1ObURxPnE0bHJoZGhadFiAWJRilGiUcJSCkIiNNo1Mj1Q==","，":"k3MRc5FwEW8TbRdpl2gSZpJhEl4XWhxaIF+hYiFoFvM="}
+// Dual lettering engine. Pixel atlases are decoded once on an integer grid.
+// Captions use rounded quadratic outlines, wholly independent of device fonts.
+const grids=new Map(),paths=new Map()
+function grid(z,color){
+ const key=z+'@'+color
+ if(grids.has(key))return grids.get(key)
+ let plane=surface(32*z,ceil(glyphIndex.length/32)*z),ctx=plane.getContext('2d')
+ ctx.fillStyle=color
+ let raw=atob(dotData[z])
+ for(let i=0;i<glyphIndex.length;i++){
+  let x=(i%32)*z,y=floor(i/32)*z
+  for(let k=0;k<z*z;k++){
+   let n=i*z*z+k
+   if((raw.charCodeAt(n>>3)>>(7-n%8))&1)ctx.fillRect(x+k%z,y+floor(k/z),1,1)
+  }
+ }
+ if(grids.size>44)grids.delete(grids.keys().next().value)
+ grids.set(key,plane);return plane
+}
+const glyphIDs=new Map([...glyphIndex].map((a,i)=>[a,i]))
+function sqLetter(s,X,Y,cell,color,heavy=0){
+ const val=littleABC[s]
+ if(!val){console.error('Missing square glyph',s);return}
+ g.fillStyle=color
+ for(let i=0;i<7;i++){
+  let row=parseInt(val.slice(2*i,2*i+2),16)
+  for(let j=0;j<5;j++)if(row&(16>>j))g.fillRect(X+j*cell,Y+i*cell,cell+heavy,cell)
+ }
+}
+function dotSize(s,size,gap=0){
+ const z=size<=10?10:12
+ let mult=size>=18?1.75:size>=15?1.25:size>=13?1.25:1,cell=mult*(z===10?1:1.25)
+ const adj=1/4
+ const parts=[...String(s)].map(a=>{
+  let id=glyphIDs.get(a),w=id===undefined?(a===' '?cell*3:cell*6):z*mult
+  if('，。？！'.includes(a))w=z*.6*mult
+  else if(id!==undefined)w+=size>=13?1.75:1
+  return {a,id,w:round((w+gap)/adj)*adj}
+ })
+ return {parts,z,mult,cell,width:parts.reduce((n,o)=>n+o.w,0)-gap}
+}
+function text(s,x,y,size=10,k=cream,weight=800,align='center',border='',maxw=238){
+ let {parts,z,mult,cell,width}=dotSize(s,size)
+ const snap=n=>round(4*n)/4
+ let start=round(align==='left'?x:align==='right'?x-width:x-width/2)
+ if(width>maxw&&size>10){text(s,x,y,10,k,weight,align,border,maxw);return}
+ const bold=weight>=900&&size>=13?.5:weight>=800&&size>=10.5?.25:0
+ function drawAt(dx,dy,color){
+  let atlas,xx=start+dx,h=z*mult,yy=round(y-(z-1)*mult/2)+dy
+  for(let q of parts){
+   let a=snap(xx)
+   if(q.id===undefined){
+    if(q.a!==' ')sqLetter(q.a,a,snap(y-cell*3.5)+dy,cell,color,bold)
+   }else{
+    atlas??=grid(z,color)
+    let u=(q.id%32)*z,v=floor(q.id/32)*z
+    g.drawImage(atlas,u,v,z,z,a,yy,h,h)
+    if(bold)g.drawImage(atlas,u,v,z,z,a+bold,yy,h,h)
+   }
+   xx+=q.w
+  }
+ }
+ if(border)for(let [a,b] of [[-1,0],[1,0],[0,-1],[0,1],[0,2]])drawAt(a,b,border)
+ drawAt(0,0,k)
+}
+function latin(s,x,y,size,k=cream,space=1){
+ const cell=size>9?1:.666666667,extra=size>9?.5:0
+ const step=cell*5+space+extra,start=x-((s.length-1)*step+5*cell+extra)/2
+ for(let i=0;i<s.length;i++){
+  let xx=start+i*step,yy=y-3.5*cell
+  sqLetter(s[i],size>9?round(xx):round(xx*6)/6,size>9?round(yy):round(yy*6)/6,cell,k,extra)
+ }
+}
+function nib(ch){
+ if(paths.has(ch))return paths.get(ch)
+ let shape=new Path2D(),contour=[]
+ if(!brush[ch]){console.error('Missing ink glyph',ch);return shape}
+ let data=atob(brush[ch])
+ function midpoint(a,b){return [(a[0]+b[0])/2,(a[1]+b[1])/2,true]}
+ for(let i=0;i<data.length;i+=2){
+  let u=data.charCodeAt(i),v=data.charCodeAt(i+1)
+  contour.push([(u&127)-6,(v&127)-6,u>127])
+  if(v<128)continue
+  let first=contour[0],last=contour.at(-1),start=first[2]?contour.shift():last[2]?contour.pop():midpoint(last,first)
+  shape.moveTo(start[0],start[1])
+  contour.push(start)
+  for(let j=0;j<contour.length;j++){
+   let a=contour[j],b=contour[j+1]
+   if(a[2])shape.lineTo(a[0],a[1])
+   else{
+    let q=b[2]?b:midpoint(a,b)
+    shape.quadraticCurveTo(a[0],a[1],q[0],q[1]);if(b[2])j++
+   }
+  }
+  shape.closePath();contour=[]
+ }
+ paths.set(ch,shape);return shape
+}
+function note(s,x,y,size=11,color=cream,align='center',halo='',slant=0){
+ const gap=a=>'。，？！'.includes(a)?.52:a===' '?.35:1.015
+ let w=0;for(let ch of s)w+=gap(ch)*size
+ g.save();g.translate(x,y);g.rotate(slant)
+ g.translate(align==='left'?0:align==='right'?-w:-w/2,-size*.5)
+ g.lineJoin='round';g.lineCap='round'
+ for(const ch of s){
+  if(ch!==' '){
+   g.save();g.scale(size/112,size/112)
+   const pen=nib(ch)
+   if(halo){g.strokeStyle=halo;g.lineWidth=22;g.stroke(pen)}
+   g.lineWidth=size>13?2.8:2.3;g.fillStyle=color;g.strokeStyle=color
+   g.fill(pen);g.stroke(pen);g.restore()
+  }
+  g.translate(gap(ch)*size,0)
+ }
+ g.restore()
+}
+const warmLines=new Set(['花会长在你的脚下','家里的人在等你','在花盘上可以停下来想一想','够不到时，下次试着晚一点种','这一跳有点早，让花托住你','花会顺着水流向前漂','花灯会把花盘升起来','蜜蜂会飞来，送你一颗籽','想再种一朵也可以','从刚才的草地重新出发','下落时播种，可以走得更远'])
+function titleWord(s,x,y,z,space,color){
+ const small=z<25,pitch=small?29:41,n=carved[s[0]].length,cell=1.25
+ let bits=[]
+ for(let j=0;j<s.length;j++){
+  const rows=carved[s[j]]
+  let u=round(x+(j-(s.length-1)/2)*pitch-n*cell/2),v=round(y-(small?1:0)-n*cell/2)+(j%2?0:-1)
+  for(let i=0;i<n;i++)for(let b=0;b<n;b++){
+   let mask=1<<(n-1-b)
+   if(!(rows[i]&mask))continue
+   let thick=!(rows[i+1]&mask)&&!(rows[i+2]&mask)&&!(rows[i+3]&mask)&&!(rows[i+4]&mask)
+   bits.push([u+b*cell,v+i*cell,!(rows[i-1]&mask),thick,i])
+  }
+ }
+ g.fillStyle='#542637';for(let [u,v] of bits)g.fillRect(u-2,v-2,cell+4.5,cell+7)
+ g.fillStyle='#c65a22'
+ for(let [u,v,,out] of bits)if(out)g.fillRect(u,v+2,cell,cell+1)
+ g.fillStyle=small?'#f3941b':'#ffbb48'
+ for(let [u,v,,out] of bits)if(out)g.fillRect(u,v+1,cell,cell+1)
+ for(let [u,v,top,out,i] of bits){
+  g.fillStyle=i>n*.72?(small?'#ffd548':'#ffe5a0'):color
+  g.fillRect(u,v,cell,cell)
+  if(top){g.fillStyle=small?'#fff5a2':'#fffdf5';g.fillRect(u,v,cell,.75)}
+ }
 }
 function sign(a,b,w,h){
- box(a,b+3,w,h,wood);box(a,b,w,h,'#bf652f')
- R(a+3,b+2,w-6,2,'#ffcf7d');R(a+3,b+h-5,w-6,3,red)
- for(let i=1;i<h/12;i++)R(a+3,b+12*i,w-6,1,'#853a2966')
- for(let j of [a+5,a+w-7])for(let k of [b+6,b+h-9])R(j,k,2,2,ink)
-}
-function button(s){
- let j=354+round(sin(clock*3))
- box(48,j+3,144,32,wood);box(48,j,144,32,gold)
- R(51,j+2,138,24,sun);R(54,j+3,132,2,cream)
- T(s,120,j+15,13,ink)
-}
-function poster(){
- for(let a of [42,195]){
-  R(a,0,4,66,wood);R(a+1,0,1,66,'#ecb360')
-  for(let j=0;j<64;j+=7)R(a,j,4,2,'#bd743e')
+ panel(a-1,b+3,w+2,h,'#49263a',5);panel(a,b,w,h,'#512434',4)
+ panel(a+2,b+2,w-4,h-5,'#ac5030')
+ let r=rng(74),num=round(h/17)
+ for(let j=0;j<num;j++){
+  let y=round(b+2+(h-4)*j/num),hh=round((h-4)/num)
+  R(a+2,y,w-4,hh-1,j%2?'#ac522b':'#be632e');R(a+4,y,w-8,1,'#ed9951')
+  R(a+3,y+hh-2,w-6,2,'#853623')
+  for(let i=0;i<29;i++){
+   let u=r()*(w-27),v=2+r()*(hh-6)
+   R(a+4+u,y+v,4+r()*18,1,i%2?'#782c233d':'#ffab505c')
+  }
  }
- sign(16,52,208,73)
- T('种一条',120,72,17,sun,ink);T('回家的路',120,99,27,cream,ink)
- for(let j of [-1,1]){
-  daisy(120+j*58,76,3);daisy(120+j*72,71)
- }
- box(56,118,128,19,'#386343')
- T('H O M E   I N   B L O O M',120,128,8)
- T('跳到半空，种出一朵向日葵',120,336,11,cream,dark)
- button('出 发   ▶')
- T('点击画面  /  空格键',120,400,9,'#d9e7df')
+ R(a+4,b+2,w-8,2,'#ffca72');R(a+5,b+h-5,w-10,2,'#e67c35')
+ for(let j of [a+6,a+w-7])for(let k of [b+7,b+h-9]){O(j,k,2,2,ink);R(j-1,k-1,2,2,'#f6ae58');R(j-1,k-1,1,1,cream)}
 }
-function card(){
- sign(13,47,214,226)
- box(22,56,196,207,cream,wood)
- T('小满，到家啦！',120,79,18,red)
- T(count===total?'蜂蜜大丰收':'这一趟，你种下的花路',120,103,10,wood)
- R(30,117,180,78,blue)
- for(let j=0;j<50;j++)R(31+rand(j)*176,119+rand(j+5)*52,1,1,cream)
- O(178,134,9,9,cream)
- for(let j=0;j<180;j++)R(30+j,176+4*sin(j*.09),1,14,leaf)
- R(30,180,180,15,'#28533a')
- for(let f of trail){
-  let a=35+158*f.x/finish,b=175-(272-f.y)*.24
-  R(a,b,2,184-b,leaf);O(a,b,4,4,sun);O(a,b,2,2,red)
+function vine(x,y,d,length){
+ for(let j=0;j<length;j++){
+  let u=x+sin(j*.22)*1.8
+  R(u,y+j,2,2,'#385c31')
+  if(j%5===0)sprig(u,y+j,d*(j%10?1:-1),j%10?'#87bd3d':'#4e9b32')
+  if(j%18===0)floret(u+3*d,y+j,1)
  }
- T('向日葵  '+trail.length+'    蜂蜜  '+count+' / '+total,120,216,12,ink)
- T('用时 '+time.toFixed(1)+' 秒    跌落 '+falls+' 次',120,241,10,wood)
- button('再种一条路   ▶')
+}
+function logoDecor(){
+ for(let a of [48,192]){
+  R(a-3,0,6,56,'#5b3230');R(a-2,0,4,55,'#b66b32');R(a-1,0,2,52,'#ffca69')
+  for(let j=0;j<46;j+=5)line(a-2,j+3,a+1,j,wood)
+ }
+ sign(24,38,192,89)
+ for(let d of [-1,1]){
+  let x=120+d*94
+  vine(x,44,d,32)
+  for(let i=0;i<7;i++){
+   let u=x-d*i*6,h=40+sin(i)*2
+   sprig(u,h,-d,'#549235');sprig(u,h,d,'#88bc31')
+   if(i%3===1)floret(u,h-3,2)
+  }
+  for(let j=0;j<4;j++){sprig(x-d*j*5,121,d);sprig(x-d*j*4,124,-d,'#6aaf42')}
+  flowerMark(120+d*52,60,d)
+ }
+ sunflower(37,41,1.15);sunflower(202,119,1)
+ floret(205,40,2);floret(31,118,2)
+ for(let d of [-1,1]){
+  let x=120+d*70
+  for(let j=0;j<20;j++)R(x+d*j,127,1,15-abs(7-floor(j*.54)),ink)
+  for(let j=0;j<18;j++)R(x+d*j,128,1,12-abs(7-floor(j*.54)),'#246359')
+ }
+ box(50,118,140,21,'#133e3d',ink)
+ panel(52,119,136,17,'#20635a');R(53,120,134,1,'#73ad68')
+ for(let j of [-1,1])star(120+j*60,128,2,sun)
+}
+function flowerMark(x,y,d){
+ for(let j=0;j<4;j++){
+  let a=x+d*j*4
+  R(a,y,5,1,'#ffe29a');R(a,y-2-j%2,3,2,'#ffe29a');R(a,y+2,2,2,'#ffe29a')
+ }
+ star(x-d*6,y,2,sun)
+}
+const worldCanvas=surface(W,H)
+let logoLayer=null
+function drawLogo(){
+ if(!logoLayer)logoLayer=paint(surface(960,580),()=>{
+  logoDecor();titleWord('种一条',120,59,21,4,'#ffe477')
+  titleWord('回家的路',120,94,36,3,'#fff7d7')
+  latin('HOME IN BLOOM',120,129,10,'#ffebac',2.5)
+ },4)
+ g.drawImage(logoLayer,0,0,W,145)
+}
+function cover(){
+ sky(0,240,220,0,clock,.72,.64)
+ hills(0,240,191,0,1);field(0,240,229,0,1,true)
+ mill(49,228,1.04);barn(187,231,false,.88)
+ for(let j=0;j<7;j++)pine(70+j*8,233+sin(j)*2,14+rand(j)*13,'#277562','#6dae55')
+ for(let j=0;j<3;j++)for(let i=-4;i<=4;i++)R(245-mod(clock*10+111,274)+j*11+i,160+sin(j*4)*5-abs(i)*sin(clock*4+j)*.6,1,1,'#30577a')
+ tree(-13,265,0,1.16);tree(249,264,0,1.1,1)
+ fence(-3,265,79);fence(162,265,83)
+ meadow(266,0);flower(120,253+round(sin(clock*2)),0,305)
+ person(who,120,253+sin(clock*2),2,'wave')
+ bug(65+sin(clock*1.45)*12,226+cos(clock*2.7)*7)
+ bug(166+sin(clock*1.1)*13,181+cos(clock*2)*6,-1)
+ drift(0,240,312,0,clock,24)
+ for(let j=0;j<18;j++){
+  let a=rand(j+17)*240,b=254+rand(j)*35;R(a,b,1,1,cream)
+  if(sin(j+clock*3)>.5)star(a,b,2,sun)
+ }
+ shade(240,269,64,'#102e4000','#123b3cda','#102e3c')
+ R(0,333,240,83,'#102e3c')
+ for(let d of [-1,1]){
+  for(let j=0;j<14;j++){
+   let u=120+d*(85+rand(j+d)*38),v=289+rand(j+31)*28
+   O(u,v,9,9,'#15524a');sprig(u,v,-d,'#3c8b3a')
+  }
+  for(let j=0;j<4;j++){
+   let u=120+d*(100+sin(j*2+d)*12),v=272+j*13
+   if(!j)sunflower(u+sin(clock*1.8+d),v,1.18)
+   else floret(u+sin(clock*2+j),v,j%2+1,cream)
+  }
+ }
+ meadow(411,0,true)
+ for(let j=0;j<16;j++){let u=rand(j)*240,v=340+rand(j*2+3)*72
+  if(abs(u-120)>92){glow(u,v,5,'#ffdf6377');R(u,v+2*sin(j+clock*2),1,1,sun)}
+ }
+}
+function surround(){
+ let w=bg.width=max(1,round(innerWidth*416/innerHeight));bg.height=416
+ paint(bg,()=>{
+  sky(3,w,282,0,0,-1);hills(3,w,242,0,3)
+  shade(w,276,140,'#283b60','#112634','#091c2f')
+  for(let i=0;i<w;i+=9){
+   let h=rand(i)*60+33
+   pine(i,317+sin(i*.04)*14,h,'#1c3650')
+  }
+  for(let i=0;i<w;i+=12)pine(i,366+sin(i*.03)*23,rand(i)*94+42,'#0e2939')
+  for(let i=0;i<w;i+=17){let x=i,y=244+rand(i)*155;glow(x,y,6,'#ffd85266');R(x,y,1,1,'#ffe68b')}
+  R(0,0,w,416,'#06172966')
+ })
+}
+function resize(){
+ const a=getComputedStyle(document.body),h=document.body.clientHeight-parseFloat(a.paddingTop)-parseFloat(a.paddingBottom),w=document.body.clientWidth-parseFloat(a.paddingLeft)-parseFloat(a.paddingRight)
+ let s=min(w/240,h/416);c.style.width=(240*s)+'px';c.style.height=(416*s)+'px';surround()
+}
+window.addEventListener('resize',resize);resize()
+function icon(name,x,y,k=cream,s=1){
+ at(x,y,s,()=>{
+  if(name==='play'||name==='next'){for(let i=0;i<8;i++)R(i-3,-5+floor(i*.7),1,11-2*floor(i*.7),k)}
+  if(name==='pause'){R(-4,-5,3,10,k);R(1,-5,3,10,k)}
+  if(name==='back'||name==='forward'){
+   let d=name==='back'?-1:1
+   for(let j=0;j<6;j++)R((4-j)*d-1,-j,3,2*j+1,k)
+   R(-d*5,-1,5*d,3,k)
+  }
+  if(name==='sound'){
+   R(-4,-5,2,10,k);R(4,-6,2,10,k);R(-3,-6,9,3,k);O(-5,5,2,2,k);O(3,4,2,2,k)
+   if(muted){line(-7,-7,6,6,dark,3);line(-7,-7,6,6,'#ff886a',2)}
+  }
+  if(name==='album'){
+   box(-8,-6,17,13,'#ffe5a5',ink,1);R(-6,-5,6,10,'#fff9d6');R(1,-5,6,10,'#fff9d6')
+   R(0,-5,1,11,'#ad5637');R(3,-6,2,6,'#d24c32')
+   for(let j of [-2,1])R(-5,j,4,1,'#c3854d')
+  }
+  if(name==='map'){
+   panel(-8,-5,17,11,'#c27d38',1);R(-7,-6,5,10,cream);R(-2,-4,4,10,'#ecbc73');R(2,-6,5,10,cream)
+   O(3,-4,3,3,red);R(2,-5,2,2,sun);R(3,-1,1,2,red);R(-5,1,2,2,leaf);R(-2,2,2,1,wood)
+  }
+  if(name==='lock'){box(-4,-6,9,10,k,k,2);R(-2,-4,5,5,dark);panel(-6,-1,13,9,k,2);R(-1,2,3,3,dark)}
+  if(name==='check'){line(-5,0,-2,3,k,2);line(-2,3,4,-4,k,2)}
+  if(name==='save'){R(-1,-7,3,9,k);for(let j=0;j<5;j++)R(j-4,j,9-2*j,1,k);R(-6,6,13,2,k)}
+  if(name==='home'){for(let j=0;j<7;j++)R(-j,-6+j,j*2+1,1,k);R(-5,1,11,6,k);R(-1,3,3,4,dark)}
+ })
+}
+function area(x,y,w,h,fn,label='',key=true){
+ buttons.push({x,y,w,h,fn,label,key})
+ if(key&&focus===buttons.length-1){
+  g.save();g.strokeStyle=cream;g.lineWidth=1;g.setLineDash([3,2]);g.strokeRect(x-1,y-1,w+2,h+2);g.restore()
+ }
+}
+function btn(x,y,w,h,s,fn,main=false,ico='',size=11){
+ let ch=main?['#5b2b2c','#b34f20','#fff18e','#ffbf31','#ffdf55','#512838']:['#0b1f30','#173345','#64a79b','#23555b','#337272',cream]
+ panel(x,y+3,w,h,ch[0]);panel(x,y,w,h,ch[0])
+ panel(x+1,y+1,w-2,h-2,ch[1]);panel(x+2,y+2,w-4,h-6,ch[3]);panel(x+2,y+2,w-4,h-9,ch[4])
+ R(x+4,y+2,w-8,2,ch[2]);R(x+4,y+h-6,w-8,1,ch[3])
+ if(main){R(x+5,y+4,8,1,cream);R(x+5,y+5,3,1,cream);R(x+w-9,y+h-8,4,1,'#ed902d')}
+ if(ico)icon(ico,x+(w-dotSize(s,size).width)/2-5,y+h/2-1,ch[5],size>12?1.12:.9)
+ text(s,x+w/2+(ico?9:0),y+h/2-.5,size,ch[5],900,'center','',w-(ico?24:8))
+ area(x,y,w,h+2,fn,s)
+}
+function small(x,y,ico,fn,key=true){
+ box(x,y,25,25,'#173746',ink)
+ R(x+3,y+1,19,1,'#559781');icon(ico,x+12,y+12,ico==='sound'?sun:cream)
+ area(x-1,y-1,27,27,fn,ico,key)
+}
+function soundButton(){small(208,7,'sound',toggleMute,false)}
+function coverUI(){
+ drawLogo()
+ note('跳到半空，种出一朵向日葵',120,297,11.8,cream,'center','#173747')
+ btn(46,314,148,36,'开始旅程',()=>choose(0,'title'),true,'play',15)
+ btn(31,361,85,29,'选关',()=>menu('levels'),false,'map')
+ btn(124,361,85,29,'收藏册',()=>album('title'),false,'album')
+ soundButton()
+}
+function heading(s,sub,back){
+ small(7,7,'back',back);soundButton()
+ text(s,120,34,19,cream,900,'center',dark)
+ text(sub,120,58,9,sun)
+}
+function picker(){
+ heading('谁要回家？',levels[chosenLevel]+'  /  '+titles[chosenLevel],()=>menu(pickOrigin))
+ for(let i=0;i<3;i++){
+  let y=78+81*i,sel=i===picking
+  panel(15,y+2,210,74,'#0c2539');box(15,y,210,74,sel?'#ffecc2':'#1b4350',sel?sun:'#589387')
+  crop(18,y+3,65,68,()=>{shade(85,y,70,palettes[i][1],palettes[i][2]);O(49,y+74,60,20,palettes[i][7])
+   floret(24,y+58,2);floret(76,y+55,1);person(i,50,y+62,1.45,sel?'wave':'front')})
+  text(roles[i][0],94,y+18,14,sel?ink:cream,900,'left')
+  text(roles[i][1],94,y+37,9,sel?red:sun,800,'left')
+  note(roles[i][2],94,y+56,9.7,sel?wood:'#cae5d9','left')
+  O(206,y+17,8,8,sel?'#217664':dark);if(sel)icon('check',206,y+17,cream)
+  area(15,y,210,74,()=>{picking=i},roles[i][0])
+ }
+ text('三位旅伴的跑速和跳跃能力相同',120,336,10,'#e5ffe5')
+ btn(42,354,156,35,'和'+roles[picking][0]+'出发',()=>start(chosenLevel),true,'play',13)
+}
+function selectLevel(){
+ heading('选择旅程','已到达  '+book.filter(a=>a.clear).length+' / 3  ·  明信片  '+unlocked().length+' / 16',()=>menu('title'))
+ for(let j=0;j<3;j++){
+  let y=76+j*88,b=book[j],ok=openLevel(j)
+  box(13,y,214,79,'#153949',ok?'#73b390':'#536276')
+  crop(16,y+3,78,73,()=>{at(16,y+3,1,()=>{
+   sky([0,1,3][j],78,46,0,clock,.76,.31);hills([0,1,3][j],78,46,0,1);field([0,1,3][j],78,62)
+   if(j===0)mill(33,64,.63)
+   if(j===1){R(0,50,78,24,'#48bcca');flower(39+7*sin(clock),46,-1,65,'river')}
+   if(j===2){barn(43,64,true,.72);lantern(14,26+2*sin(clock))}
+  })})
+  if(!ok){R(16,y+3,78,73,'#132138a3');icon('lock',54,y+38)}
+  text('0'+(j+1)+'  '+titles[j],102,y+17,11,cream,900,'left')
+  text(['空中播种','水流托花','升降花灯 · 连续补种'][j],102,y+36,9,sun,800,'left')
+  text(!ok?'通过上一关后开启':b.clear?'蜜 '+b.h+'/'+routes[j].total+'   花 '+b.f:'开始挑战',102,y+59,9,mint,800,'left')
+  if(ok){icon('play',211,y+58,sun,.7);area(13,y,214,79,()=>choose(j,'levels'),titles[j])}
+ }
+ btn(55,352,130,32,'查看收藏册',()=>album('levels'),false,'album')
+ if(!local)text('浏览器限制存档，本次进度仅在当前页保留',120,403,8,sun)
+}
+function landscape(){
+ let n=season,P=palettes[n],winter=n===3
+ sky(n,240,207,cam,clock,.7,.46)
+ if(winter)for(let i=0;i<5;i++){
+  let u=mod(i*89-cam*.2,300)-25,v=88+rand(i)*77+sin(clock+i)*6
+  lantern(u,v,.51)
+ }
+ else for(let j=0;j<3;j++)for(let i=-4;i<=4;i++)R(241-mod(clock*10+cam*.23,286)+j*11+i,115+sin(j*4)*5-abs(i)*sin(clock*4+j)*.6,1,1,'#30577a')
+ hills(n,240,149,cam);field(n,240,211,cam)
+ let dx=floor(cam*.42)
+ for(let j=floor(dx/144)-1;j<floor(dx/144)+3;j++){
+  let u=j*144+53-dx
+  if(j%2)barn(u,212,winter,.75);else mill(u,211,.84)
+ }
+ dx=floor(cam*.73)
+ for(let i=floor(dx/113)-1;i<=floor(dx/113)+2;i++){
+  let u=i*113+29-dx
+  tree(u,254+sin(i)*7,n,.87+.18*sin(i*23),(i+10)%3)
+ }
+ R(0,137,240,153,winter?'#17283a49':'#fff7cf39')
+ R(0,264,240,17,P[9])
+ for(let i=0;i<68;i++){let u=mod(i*51-cam*.8,253)-8;R(u,261+rand(i)*25,6,2,P[8])}
+ shade(240,283,66,P[15],winter?'#14264d':'#16516d');R(0,283,240,2,winter?'#a6a7ed':'#96ece4')
+ for(let j=0;j<57;j++){
+  let u=mod(j*73+clock*11-cam*.8,273)-24,v=288+rand(j)*46
+  R(u,v,rand(j+3)*15+4,1+(j%2),j%2?'#fffeed7f':'#17365850')
+ }
+ drift(n,240,315,cam,clock)
+}
+function ground(l){
+ let a=l.a-cam,b=l.b-cam,h=l.y,w=b-a,winter=season===3
+ if(a>252||b<-10)return
+ if(!l.d){
+  barn(finish-cam+13,h,true,1.28,winter)
+  lightString(a+2,h-79,b-2)
+  if(level===2){person(3,finish-cam+26,h,1,'front');person(4,finish-cam+45,h,1,'front')}
+ }else{
+  if(l.i%3===0)fence(a+4,h,w-(l.thorn?124:35))
+  for(let j=0;j<w-24;j+=13){
+   let u=j+a+6
+   if(rand(l.a+j)>.48&&(!l.thorn||abs(l.thorn-cam-u)>23)){
+    let v=h-6-rand(j+2)*5
+    line(u,h,u+sin(clock*2+j),v,leaf,2);floret(u+sin(clock*2+j),v,j%4===0?2:1,cream)
+   }
+  }
+ }
+ R(a,h,w,354-h,ink)
+ for(let u=a;u<b;u+=16)if(u>=-16&&u<242){
+  let seed=u+cam
+  for(let j=h+8;j<350;j+=16){
+   R(u,j,16,16,j<h+27?'#ac5c36':j<h+54?'#844133':j<h+71?'#633347':'#4b2e40')
+   for(let k=0;k<6;k++){
+    let sx=seed+j+k*31,v=u+rand(sx)*12,b=j+rand(sx+3)*12
+    R(v,b,2+k%3,2+k%2,k%2?'#ffc96b46':'#39183559')
+   }
+  }
+  R(u,h,16,14,'#533334');R(u,h,16,11,'#245842');R(u,h,16,7,leaf)
+  R(u,h,16,3,winter?'#f4ffff':'#c6ed58')
+  for(let j=0;j<4;j++){
+   let r=rand(seed+j)
+   R(u+j*4,h+5,3,2+r*5,winter?'#6995ac':leaf);R(u+j*4,h-r*4,2,4,winter?cream:'#91c73b')
+  }
+  if(rand(seed)>.62){R(u+6,h+9,2,9,'#29512b');sprig(u+7,h+19,1,leaf)}
+ }
+ R(a,h+3,2,347-h,ink);R(b-2,h+3,2,347-h,ink)
+ if(l.d)for(let j=0;j<2;j++)for(let i=-3;i<=3;i++)R(b-17+j*6-abs(i),h+4+i,3,1,sun)
+ if(l.thorn)for(let k=-1;k<=1;k++)for(let i=0;i<14;i++){
+  let z=floor(i/3),m=l.thorn-cam+k*9
+  R(m-z,h-14+i,z*2+1,1,'#651d37')
+  if(z){R(m-z+1,h-14+i,z*2-1,1,'#f53930');R(m-z+1,h-14+i,1,1,'#ffcab1')}
+ }
+}
+function gap(l){
+ const b=l.b-cam,h=l.y
+ if(b<-l.d*16-14||b>265)return
+ if(l.type==='river'){
+  let end=b+l.d*16
+  crop(b,278,end-b,36,()=>{
+   for(let j=0;j<6;j++){
+    let u=b+mod(clock*28+j*43,l.d*16)
+    for(let i=-3;i<=3;i++)R(u-abs(i),295+i,2,1,'#bbffff')
+   }
+  })
+ }
+ if(l.type==='lift'&&(l!==p||here?.kind!=='lift')){
+  for(let j of [0,1]){
+   let y=h-55+sin(clock*2.3+j)*23
+   lantern(b+22+j*41,y,.77)
+  }
+ }
+ if(l.refills&&!(l===p&&bee>=l.refills)){
+  bug(b+64+(l===p?bee:0)*46+sin(clock*3)*5,h-41+cos(clock*4)*4,-1)
+ }
+}
+function landingFrom(a,b){
+ let q=land[p.i+1]
+ if(!q)return true
+ let d=JUMP*JUMP+2*GRAVITY*(q.y-b)
+ return d>0&&a+SPEED*(JUMP+sqrt(d))/GRAVITY>=q.a-3
+}
+function canPlant(){
+ return seed&&grace<=0&&y<=p.y+35&&(state==='air'||state==='lesson')
+}
+function willLand(){
+ let q=land[p.i+1],d=v*v+2*GRAVITY*(q.y-y)
+ return d>=0&&x+(sqrt(d)-v)*SPEED/GRAVITY>=q.a-3
+}
+function sowNow(){
+ if(!canPlant()||x<p.b-18)return false
+ if(state==='lesson')return true
+ if(p.d<6&&p.d>0&&land[p.i+1].y>=p.y&&v>0&&!willLand())return true
+ if(p.type==='river')return x>p.b+14
+ if(p.type==='lift'&&!bee)return x>p.b+28
+ if(bee<p.refills)return x>p.b+31+bee*50
+ return (p.d>=6||land[p.i+1]?.y<p.y-56)&&landingFrom(x,min(y,p.y+12))
+}
+function stage(){
+ cam=round(max(0,x-61));viewY=round(max(0,110-y))
+ landscape()
+ g.save();g.translate(0,viewY)
+ for(let l of land){ground(l);gap(l)}
+ for(let f of flowers)if(f.x>cam-30&&f.x<cam+269){
+  flower(f.x-cam,f.y,f.t,f.kind==='river'?292:347,f.kind)
+  if(f.bee&&f===here&&state==='bloom')bug(f.x-cam-23,f.y-44+sin(clock*5)*3)
+ }
+ let a=x-cam
+ if(canPlant()&&!wait){
+  fade(.48,()=>flower(a,min(y,p.y+12),-1,329))
+ }
+ if(state==='bloom'&&!wait)for(let j=2;j<=15;j++){
+  let t=j*.078,u=a+SPEED*t,h=y-JUMP*t+GRAVITY*t*t/2
+  if(land.some(l=>x+SPEED*t>=l.a&&x+SPEED*t<l.b&&h>=l.y))break
+  O(u,h,2,2,'#3d2548be');R(u-1,h-1,3,3,j%2?cream:sun)
+ }
+ for(let l of land)if(l.hx&&!l.got&&l.hx>cam-13&&l.hx<cam+255)jar(l.hx-cam,l.hy+sin(clock*4)*2)
+ if(wait<=0){
+  if(state==='run')O(a,y+1,10,2,'#241a3790')
+  person(who,a,y,1,mode==='arrival'?'wave':state==='bloom'?'still':state==='run'?'run':'air')
+ }
+ for(let q of dust)R(q.x-cam,q.y,2,2,q.k)
+ g.restore()
+}
+function hint(){
+ const high=land[p.i+1]?.y<p.y-56
+ if(wait>0)return ['再试一次，蜂蜜还在','从刚才的草地重新出发']
+ if(state==='lesson')return ['现在点一下，种朵花！','花会长在你的脚下']
+ if(!p.i&&!flowers.length)return ['第一跳，'+roles[who][0]+'自己来','等在空中停住，再点一下播种']
+ if(!p.d)return ['沿着灯光回家','家里的人在等你']
+ if(state==='bloom'){
+  if(here.kind==='river')return landingFrom(x,y)?['靠岸了，点一下起跳','从花盘跳到对岸']:['让水流托着花走','等花靠近对岸，再点一下起跳']
+  if(here.kind==='lift'){
+   let ready=y<=here.to+14
+   return ready?['花灯升高了，点一下跳',seed?'蜜蜂已补籽，空中还能再种':'跳向高处的草地']:['等花灯升高','升到高处时，点一下起跳']
+  }
+  if(seed)return ['蜜蜂送来一颗新籽！',bee<p.refills?'空中再种，蜜蜂还能补籽 '+(p.refills-bee)+' 次':'点一下起跳，空中再种一朵']
+  if(landingFrom(x,y))return ['花托住你了，再点起跳','在花盘上可以停下来想一想']
+  return ['点一下，从花盘起跳','够不到时，下次试着晚一点种']
+ }
+ if(state==='air'&&grace<=0){
+  if(!seed)return ['落回草地，补一颗籽','下一次从岸边起跳']
+  if(sowNow()&&p.d<6&&!high)return ['快种一朵花！','这一跳有点早，让花托住你']
+  if(high&&p.type!=='lift')return ['快到最高点时播种','再从花上跳到高台']
+  if(p.type==='river')return ['在河面上种花','花会顺着水流向前漂']
+  if(p.type==='lift'&&!bee)return ['在花灯之间播种','花灯会把花盘升起来']
+  if(p.d>=6)return ['空中再点，种向日葵',p.refills?'蜜蜂会飞来，送你一颗籽':'下落时播种，可以走得更远']
+  return ['小沟可以直接跳过','想再种一朵也可以']
+ }
+ if(p.thorn&&x<p.thorn)return ['点一下，跳过红色荆棘','离荆棘还有一步时起跳']
+ if(p.type==='river')return ['水流托花','从岸边起跳，在河面上播种']
+ if(p.type==='lift')return ['升降花灯','岸边起跳，空中种花，等灯升高']
+ if(p.refills)return ['从岸边跳，连续播种','蜜蜂会补籽 '+p.refills+' 次']
+ if(high)return ['跳上高台','岸边起跳，接近最高点时播种']
+ return [p.d>=6?'宽沟，记得空中种花':'小沟，直接跳过去','靠近草地边缘时，点一下起跳']
 }
 function hud(){
- box(7,10,155,33,dark)
- T(['春 · 篱笆路','夏 · 蜜果园','秋 · 金河谷','冬 · 灯火巷'][season],42,23,10)
- jar(90,23);T(count+'/'+total,115,23,10)
- O(144,23,5,7,seed?gold:'#51607a');R(143,19,2,6,seed?cream:dark)
- R(16,35,137,3,'#536676');R(16,35,137*x/finish,3,sun)
- for(let a of [7,15])R(16+137*land[a].a/finish,34,2,5,cream)
- if(mode!=='end'){
-  box(169,10,29,32,dark);T(mode==='pause'?'▶':'Ⅱ',183,26,13)
+ box(7,7,164,43,'#143344ed','#162638')
+ text('0'+(level+1)+' '+seasons[season],12,18,9.5,cream,800,'left')
+ at(95,18,.7,()=>jar(0,0));text(count+'/'+total,104,18,9,sun,800,'left')
+ at(141,18,.49,()=>sunflower(0,0,1));text(''+trail.length,trail.length>99?166:150,18,9,cream,800,trail.length>99?'right':'left','',23)
+ R(14,31,148,4,'#435d62');R(14,31,148*x/finish,4,'#ffd24a')
+ for(let i of routes[level].marks){let u=14+148*land[i].a/finish;R(u,30,2,6,cream)}
+ text(levels[level]+'  ·  '+pad(p.i+1)+' / '+land.length,14,42,7.3,'#b5dbd5',700,'left')
+ text(Math.floor(x*100/finish)+'%',161,42,7.8,sun,800,'right')
+ if(mode!=='arrival'){small(178,7,'pause',pause,false);soundButton()}
+ R(0,324,240,92,dark);R(0,324,240,2,'#5caaa2');R(0,326,240,1,'#255d63')
+ if(mode==='arrival'){note(level===2?'我们到家了！':'灯亮了，歇一会儿',120,367,17,sun);return}
+ let h=hint(),green=sowNow()||state==='bloom'&&(here.kind==='lift'?y<=here.to+14:landingFrom(x,y))
+ if(sowNow()&&!wait){
+  let a=clamp(x-cam+11,37,201),b=max(66,y+viewY-54)
+  box(a-28,b-10,56,19,'#206647','#12392e');text('现在种！',a,b,10,'#cdff91')
  }
- let high=land[p.i+1]?.y<p.y-56
- let s=state==='lesson'?'再点一下，种朵花！':state==='bloom'?(bee&&seed?'蜜蜂送来一颗新籽！':'花托住你了，再点起跳'):state==='air'?(seed?'点一下，在脚下开花':'去对岸补一颗籽'):p.thorn&&x<p.thorn?'跳过红色荆棘':p.d>=10?'蜜蜂授粉，连种两朵过河':high?'高台！跳到最高处再种':p.d>=6?'宽沟，在半空种花':p.d?'看准岸边，点一下跳':'沿着灯光回家'
- if(state==='air'&&p.d<6&&!high)s='落回草地补一颗籽'
- if(!p.i&&!flowers.length&&state!=='lesson')s='第一跳，小满自己来'
- if(state==='air'&&seed&&(p.d>=6||high)&&x>p.b-16){
-  let q=land[p.i+1],d=245**2+1080*(q.y-min(y,p.y+12))
-  let ok=p.d>=10&&!bee?x>p.b+32:d>0&&x+80*(245+Math.sqrt(d))/540>=q.a-3
-  if(ok&&y<p.y+30){
-   box(23,80,76,23,'#367043')
-   T('现在种！',61,92,11)
-  }
+ if(state==='run'&&p.i>0&&p.d&&x>=p.b-30&&!wait){
+  box(33,y+viewY-65,57,18,'#21694b');text('起跳！',62,y+viewY-56,10,cream)
  }
- if(wait>0)s='再试一次，蜂蜜还在'
- box(18,340,204,57,dark)
- T(s,120,358,12,sun)
- T('地面跳跃  ·  空中播种  ·  落地补籽',120,381,9)
-}
-function draw(){
- cam=mode==='title'?72:round(max(0,x-61))
- season=mode==='title'?0:x<land[7].a?0:x<land[15].a?1:x<land[19].a?2:3
- world()
- if(mode==='title'){
-  for(let l of land.slice(0,2))ground(l)
-  flower(140,225,-1);hero(140,225,false)
-  bug(99+sin(clock)*7,187+cos(clock*3)*5)
- }else{
-  for(let l of land)ground(l)
-  for(let f of flowers)if(f.x>cam-26){
-   flower(f.x-cam,f.y,f.t)
-   if(f.bee)bug(f.x-cam+25,f.y-30+sin(clock*5)*3)
-  }
-  let a=x-cam
-  if((state==='air'||state==='lesson')&&seed&&!wait){
-   g.globalAlpha=.58;flower(a,min(y,p.y+12),-1);g.globalAlpha=1
-  }
-  if(state==='bloom')for(let j=2;j<14;j++){
-   let t=j*.08,u=a+80*t,h=y-245*t+270*t*t
-   if(land.some(l=>x+80*t>=l.a&&x+80*t<l.b&&h>=l.y))break
-   O(u,h,2,2,'#59323880');R(u-1,h-1,3,3,j%2?cream:sun)
-  }
-  if(wait<=0)hero(a,y,state==='run'&&mode==='play')
-  for(let q of dust)R(q.x-cam,q.y,2,2,q.k)
+ if(state==='run'&&p.thorn&&p.thorn-x<53&&p.thorn>x&&!wait){
+  box(30,y-65,64,18,'#9a3c36');text('跳过荆棘',62,y-56,10,cream)
  }
- R(0,320,240,96,'#192d49');R(0,320,240,3,'#75b8b5')
- if(mode==='title')poster()
- else if(mode==='end'){
-  if(clock-arrival>1.1)card()
-  else T('家里的灯亮了',120,365,14,sun)
- }
- else hud()
+ panel(11,339,218,62,green&&!wait?'#205848':'#204353',4)
+ if(wait>0||!p.d)note(h[0],120,355,13.5,sun)
+ else text(h[0],120,355,12,green&&!wait?'#d2ff96':sun)
+ if(warmLines.has(h[1]))note(h[1],120,374,11.3,cream)
+ else text(h[1],120,374,10,cream,700)
+ text(seed?'●  种子 × 1':'○  种子 × 0',69,391,8.3,seed?sun:'#bad2d2')
+ text('点击画面 / 空格键',155,391,8.3,'#c0dcd8')
  if(mode==='pause'){
-  R(0,0,240,416,'#17223899');sign(39,157,162,77)
-  T('歇一会儿',120,181,17,sun,ink);T('轻点继续',120,210,11)
+  R(0,0,240,416,'#0d203dcc')
+  note('歇一会儿',120,90,21);text(levels[level]+'  ·  '+titles[level],120,115,10,sun)
+  btn(47,141,146,34,'继续旅程',pause,true,'play')
+  btn(47,189,146,32,'重新挑战本关',()=>start(level))
+  btn(47,233,146,32,'返回标题',()=>menu('title'),false,'home')
+  text('离开本关会放弃这一趟的进度',120,293,9,cream)
+  note('已通关的收藏会保留',120,310,11,mint)
  }
- box(204,10,29,32,dark);T(muted?'×':'♫',218,26,16,sun)
 }
-let last=0,acc=0
+// Collectible prints. Scene elements are drawn at native pixel size,
+// each botanical strip uses the last trip's real (x,y) samples.
+let printCache=new Map()
+function fireworks(x,y,r,k){
+ glow(x,y,r*1.5,k+'42')
+ for(let i=0;i<22;i++){
+  let a=i*.285,v=r*(.75+.25*sin(i*32))
+  for(let j=4;j<v;j+=2){let z=j/v;R(x+cos(a)*j,y+sin(a)*j+z*z*4,j>v-4?2:1,1,j%4?cream:k)}
+ }
+ star(x,y,2,sun)
+}
+function kite(x,y,k){
+ for(let j=-10;j<=10;j++){
+  let w=round(7-abs(j)*.66)
+  R(x-w,y+j,2*w+1,1,ink);R(x-w+1,y+j,2*w-1,1,k);R(x-w+1,y+j,w,1,j<0?cream:sun)
+ }
+ for(let j=0;j<20;j++)R(x+sin(j*.4)*2,y+10+j,1,1,j%4?red:cream)
+}
+function littleBoat(x,y){
+ for(let j=0;j<8;j++){R(x-28+j,y+j,56-j*2,1,ink);R(x-26+j,y+j,52-j*2,1,j%3?wood:'#ffb244')}
+ R(x-21,y+7,42,2,ink);line(x-26,y+9,x+24,y+9,cream);line(x+16,y-21,x+34,y+12,wood,2)
+ R(x-26,y-28,2,28,ink);R(x-26,y-28,6,2,wood);lantern(x-23,y-22,.65)
+}
+function stream(n,w,y,r){
+ let P=palettes[n]
+ shade(w,y,78,n===3?'#8494cd':n===2?'#ec9569':'#89e8d5',P[15],n===3?'#112c53':'#206792')
+ for(let j=0;j<230;j++){
+  let u=r()*w,v=r()*64
+  R(u,y+v,r()*11+1,1,j%2?'#fffae35d':'#12395f40')
+  if(j%3===0)R(138+(r()-.5)*(12+v*.7),y+v,r()*10,1,n>=2?'#ffda79a8':'#fffbd29e')
+ }
+}
+function picnic(x,y){
+ for(let i=0;i<6;i++)for(let j=-8;j<9;j++)R(x+j*4,y+i*2,4,2,(i+j)%2?'#f0dfad':'#df5242')
+ O(x+18,y-8,10,8,wood);O(x+18,y-8,8,6,cream)
+ for(let j=0;j<6;j++){O(x+11+j*3,y-7-j%2*2,3,3,red);R(x+10+j*3,y-8-j%2*2,2,1,sun)}
+ for(let j=0;j<10;j++)R(x+6+j*.4,y-5+j,24-.8*j,1,j%2?'#ce7632':wood)
+}
+function blossomField(n,y,r,num=95){
+ for(let j=0;j<num;j++){
+  let a=r()*208,b=y+r()*17,h=3+r()*8
+  R(a,b-h,1,h,leaf)
+  floret(a,b-h,1,[cream,sun,'#ff9a7d','#fff4ad'][j%4],j%2?gold:wood)
+ }
+}
+function artCard(i,id=who){
+ let n=[0,1,2,3,0,1,2,3,0,3,2,3,3,0,2,3][i],P=palettes[n],r=rng(570+i),river=i>=4&&i<=7,house=[3,7,11,14,15].includes(i)
+ let a=surface(208,156),old=clock;clock=2.46
+ paint(a,()=>{
+  sky(n,208,93,0,0,-1)
+  if(i===9||i===12||i===15)shade(208,0,92,'#161d46','#36448e','#e88a92')
+  let mx=[149,61,153,66,132,85,145,144,66,116,84,141,104,90,146,103][i],my=[34,29,53,27,25,24,42,32,41,27,50,23,27,21,39,31][i]
+  glow(mx,my,40,'#ffe48896');O(mx,my,i===6?21:12,i===6?21:12,'#fff4bf')
+  if(n===3){
+   if(i===9||i===11)O(mx-5,my-4,11,11,'#384989')
+   for(let j=0;j<118;j++){let u=r()*208,v=r()*78;if(j%14===0)star(u,v,1,cream);else R(u,v,1,1,'#ffedbf')}
+   for(let j=0;j<4;j++){let u=r()*208,h=r()*38;line(u,h,u-11,h+5,'#ffe6a067');R(u-11,h+5,2,1,sun)}
+  }
+  hills(n,208,64,0,i+1);field(n,208,90,0,i,true)
+  if(house){let x=i===15?104:i===14?165:i===7?44:i===3?145:55
+   barn(x,92,true,i===15?1.09:i===3?1.22:.87,n===3)
+   for(let j=0;j<4;j++)O(x+13+4*sin(j+1),32-j*7,3+j,2+j,'#fff4de70')
+  }
+  if(i===0||i===1||i===4||i===8||i===12||i===13)mill(i===1||i===4||i===13?154:49,88,i===0?1:.68,.55+i)
+  if(i===0||i===8||i===13)barn(i===13?44:159,90,false,.55)
+  if(i===12){tree(13,107,0,.91);tree(194,104,1,.88);tree(59,95,2,.6);barn(154,94,true,.64)}
+  if(river)stream(n,208,89,r)
+  if(i===4){
+   for(let j=0;j<102;j++){let v=101-sin(j*PI/102)*20;R(j,v,1,7,wood);R(j,v,1,2,'#ffd17a');R(j,v-10,1,2,red);if(j%9===0)R(j,v-11,2,13,wood)}
+   tree(0,101,0,1);tree(207,94,0,.64,1);flower(125,108,-1,122,'river');person(id,125,108,1.08,'front')
+  }else if(i===5){
+   tree(206,104,1,1.24);tree(3,94,1,.8)
+   for(let j=0;j<22;j++){let u=r()*208,v=94+r()*34;O(u,v,7,2,'#378478');R(u-4,v-1,7,1,'#a5d755');if(j%3===0)floret(u,v-3,1,'#ffc1bf')}
+   flower(83,100,-1,124,'river');person(id,83,100,1.16,'front')
+   bug(126,63);bug(43,81)
+  }else if(i===6||i===7){
+   tree(i===6?9:199,97,n,1.1)
+   let u=i===6?81:103
+   if(i===7){for(let j=0;j<12;j++)lantern(r()*208,96+r()*29,.48);lightString(0,9,208)}
+   person(id,u,108,1.1,'front');littleBoat(u,105)
+  }else if(i>=13){
+   if(i===13){tree(2,103,0,1.28);tree(210,102,0,1.14);fence(0,109,208);picnic(119,109)}
+   if(i===14){tree(12,103,2,1.03);lightString(0,17,208,13,6);for(let j=0;j<7;j++)lantern(13+j*30,25+8*sin(j*1.5),.66)}
+   if(i===15){fireworks(39,31,29,'#f6b04a');fireworks(171,23,19,'#ff8076')
+    for(let j of [0,1]){tree(208*j,104,3,.88);lantern(15+178*j,70)}
+    lightString(0,6,208,10,6)
+   }
+   blossomField(n,117,r,87)
+   for(let u of [61,147])O(u,119,25,4,'#16294260')
+   person(3,66,117,1.64,'front');person(4,142,117,1.64,'front')
+   person(id,104,122,1.51,'front');heart(103,55)
+   for(let u of [25,181]){sunflower(u,113,.94);sprig(u,125,u>50?-1:1)}
+  }else{
+   let X=[122,97,74,75,0,0,0,0,91,84,118,121,99][i]
+   if(i===0){tree(206,111,0,1.06);fence(0,111,82);fence(168,111,42);bug(84,58);tree(0,108,0,.51)}
+   if(i===1){tree(20,97,1,1.02);tree(207,111,1,1.27);picnic(X+20,110);bug(137,48)}
+   if(i===2){tree(198,100,2,.96);for(let j=0;j<98;j++){
+    let u=r()*208,v=88+r()*37;line(u,v,u+4,v-10,wood);line(u+2,v-5,u+5,v-11,sun,2)}
+    for(let j=0;j<5;j++)sunflower(127+j*16,91+sin(j*17)*18,.72)}
+   if(i===3){tree(0,95,3,1.15);tree(213,92,3,.6);fence(0,110,57);lightString(0,12,208)}
+   if(i===8){line(91,90,138,34,cream);kite(138,27,red);line(91,90,33,24,cream);kite(33,21,blue);tree(199,103,0,.91)}
+   if(i===9){
+    tree(13,117,1,1.07);tree(207,118,1,1.32);R(0,0,208,127,'#11154661')
+    for(let j=0;j<44;j++){let u=r()*208,v=40+r()*84;glow(u,v,6,'#e4ff50aa');R(u,v,2,1,'#fcffa7')}
+    lantern(100,97)
+   }
+   if(i===10||i===11){
+    for(let j=0;j<19;j++)lantern(4+r()*199,6+r()*49,.34+r()*.54)
+    for(let u of [15,191]){R(u-2,29,4,95,wood);lantern(u,30,1.2)}
+    if(i===11)fireworks(89,23,18,'#f8a832')
+   }
+   if(i===12){fireworks(55,26,18,'#ffd354');fireworks(163,29,22,'#ff7960')}
+   blossomField(n,124,r,53)
+   O(X,118,21,3,'#25344955');person(id,X,116,1.48,[0,8,10,12].includes(i)?'wave':'front',i===3||i===9?-1:1)
+  }
+  drift(n,208,128,0,0,n===3?45:17)
+  // A pressed-flower map. The width of each chapter is proportional to its distance.
+  shade(208,119,37,'#172a4500','#213f4df0','#152b48')
+  let chapters=i<12?[i>>2]:[0,1,2],width=chapters.reduce((sum,z)=>sum+routes[z].end,0),offset=0
+  for(let j=0;j<34;j++){let u=r()*208,v=128+26*r();R(u,v,1,1,cream);if(j%8===0)star(u,v,1,sun)}
+  for(let z of chapters){
+   for(let [u,v] of book[z].trail){
+    let a=5+(u+offset)*198/width,b=147-clamp((272-v)*.126,0,18)
+    R(a,b,1,156-b,'#91b64f');R(a+1,b+4,2,1,'#b8ce63')
+    if(i<12)floret(a,b,1,'#ffda44','#934125');else{O(a,b,2,2,gold);R(a-1,b-1,3,3,sun);R(a,b,1,1,wood)}
+   }
+   offset+=routes[z].end
+  }
+  for(let k=0;k<21;k++){let u=r()*208;line(u,155,u+2,151,'#4e9961',1)}
+ })
+ clock=old;return a
+}
+function print(i){
+ const key=i+'-'+who
+ if(printCache.has(key))return printCache.get(key)
+ const art=artCard(i),a=paint(surface(1344,1284),()=>{
+  R(0,0,224,214,'#fff2d1')
+  for(let j=0;j<4;j++){
+   let n=0
+   for(let k=0;k<217;k+=8){
+    let col=n++%2?'#c64b36':'#3d7291'
+    if(j<2)R(k,211*j,5,3,col);else if(k<210)R(221*(j-2),k,3,5,col)
+   }
+  }
+  R(7,7,210,158,'#743f31');g.drawImage(art,8,8,208,156)
+  note(cards[i][0],12,178,13.6,ink,'left','',-.022)
+  note(roles[who][0],12,197,10,wood,'left');text('·',36,197,8,red);text(i<12?titles[i>>2]:'四季收藏',42,197,9,wood,700,'left')
+  g.save();g.translate(194,187)
+  for(let r of [15,12]){g.beginPath();g.arc(0,0,r,0,TAU);g.strokeStyle=red;g.lineWidth=.75;g.stroke()}
+  latin(pad(i+1),0,0,11,red,1.5)
+  for(let j of [-7,7])R(-4,j,9,1,red)
+  g.restore()
+  latin('HOME IN BLOOM',138,197,5.5,red,1)
+ },6)
+ if(printCache.size>4)printCache.delete(printCache.keys().next().value)
+ printCache.set(key,a);return a
+}
+function exportPrint(i){
+ try{
+  const a=document.createElement('a');a.href=print(i).toDataURL('image/png')
+  a.download='HOME-IN-BLOOM-'+pad(i+1)+'-'+roles[who][0]+'.png'
+  document.body.appendChild(a);a.click();a.remove();tip='已请求保存 PNG';tipEnd=clock+1.6
+ }catch{tip='浏览器限制了图片下载';tipEnd=clock+2}
+}
+function drawPrint(i,x,y,w){
+ panel(x-1,y+2,w+2,round(w*214/224)+1,'#0c2134')
+ g.drawImage(print(i),x,y,w,w*214/224)
+}
+function album(from){
+ albumOrigin=from;albumPage=from==='result'?featured>>2:0;menu('album')
+}
+function detail(i){showCard=i;menu('detail')}
+function albumUI(){
+ heading('明信片收藏册','已收集  '+unlocked().length+' / 16    ·    '+roles[who][0]+'的旅行',()=>menu(albumOrigin))
+ for(let j=0;j<4;j++){
+  let a=11+j*55,sel=albumPage===j
+  box(a,73,53,23,sel?sun:'#26505e',sel?gold:'#437c7e')
+  text(j<3?levels[j]:'跨关',a+26,85,10,sel?ink:cream)
+  area(a,72,53,24,()=>{albumPage=j;focus=-1})
+ }
+ for(let j=0;j<4;j++){
+  let i=albumPage*4+j,y=104+58*j,a=progress(i)
+  box(11,y,218,54,a.ok?'#fff2d0':'#193c4b',a.ok?gold:'#497481')
+  if(a.ok)g.drawImage(print(i),48,48,1248,936,15,y+4,61,46)
+  else {panel(15,y+4,61,46,'#244f61');icon('lock',45,y+26,'#97c3be')}
+  text(pad(i+1)+'  '+cards[i][0],84,y+16,10.6,a.ok?ink:cream,900,'left')
+  let s=a.ok?'已收集  ·  查看明信片':'还差 '+a.h+' 蜜  ·  '+a.f+' 花'
+  text(s,84,y+36,9.3,a.ok?red:sun,800,'left')
+  icon('play',215,y+27,a.ok?red:mint,.7)
+  area(11,y,218,54,()=>detail(i))
+ }
+ let a=stats(albumPage*4)
+ text(a.clear?'通关纪录    蜂蜜 '+a.h+'    种花 '+a.f:albumPage===3?'需先通关三关，再合计各关纪录':'需要完成本关，才会记录蜂蜜和花',120,348,9,sun)
+ btn(53,365,134,28,'选关重玩',()=>menu('levels'),false,'map')
+ if(!local)text('本次收藏仅在当前页保留',120,406,8,cream)
+}
+function detailUI(){
+ let i=showCard,a=progress(i)
+ small(7,7,'back',()=>menu('album'));soundButton()
+ text('NO. '+pad(i+1)+'  /  16',120,22,11,sun)
+ if(a.ok){
+  drawPrint(i,10,46,220)
+  note('下方的花田，来自你走过的路',120,277,12,cream)
+  text(i<12?'记录本关最近一次通关的播种位置':'把三关走过的路，拼成一片花海',120,295,8.5,mint)
+  btn(47,313,146,32,'保存明信片',()=>exportPrint(i),true,'save')
+ }else{
+  box(15,51,210,200,'#173849','#548385')
+  icon('lock',120,88,sun,1.7)
+  text(cards[i][0],120,121,15,cream);text(i<12?'通关'+levels[i>>2]:'完成全部三关',120,148,10,mint)
+  text('目标  ·  蜂蜜 '+cards[i][1]+'    种花 '+cards[i][2],120,181,10,cream)
+  text('还差  ·  蜂蜜 '+a.h+'    种花 '+a.f,120,211,11,sun)
+  text('各关分别保留蜂蜜和种花的最好成绩',120,279,9,cream)
+  text('可以分次挑战，通关后记入收藏',120,296,9,mint)
+  btn(47,313,146,32,'去选关',()=>menu('levels'),true,'map')
+ }
+ btn(15,362,99,29,'上一张',()=>pageCard(-1),false,'back',10)
+ btn(126,362,99,29,'下一张',()=>pageCard(1),false,'forward',10)
+ if(tip&&clock<tipEnd)text(tip,120,405,8,sun)
+}
+function pageCard(d){let i=mod(showCard+d,16);albumPage=i>>2;detail(i)}
+function results(){
+ if(level===2)note('到家了，'+roles[who][0]+'！',120,22,18,cream)
+ else text(titles[level]+'  ·  抵达',120,22,16,cream)
+ soundButton()
+ for(let j=0;j<3;j++)R(62+j*40,40,36,3,j<=level?sun:'#49747b')
+ drawPrint(featured,26,52,188)
+ area(26,52,188,180,()=>{albumOrigin='result';albumPage=featured>>2;detail(featured)},'查看明信片')
+ if(fresh.length)text('新收录 '+fresh.length+' 张明信片  ·  轻点大图查看',120,247,9.5,sun)
+ else note('这一趟的花田已印在卡片上',120,247,11.5,sun)
+ text('蜂蜜  '+count+'/'+total+'       种花  '+trail.length+'  朵',120,271,12,cream)
+ text('用时 '+time.toFixed(1)+' 秒     跌落 '+falls+' 次',120,291,9,mint)
+ btn(43,310,154,33,level<2?'下一关':'再走一遍',()=>start((level+1)%3),true,'play',13)
+ btn(13,355,66,28,'重玩本关',()=>start(level),false,'',9.5)
+ btn(87,355,66,28,'收藏册',()=>album('result'),false,'',9.5)
+ btn(161,355,66,28,'回标题',()=>menu('title'),false,'',9.5)
+ text(local?'收藏册  '+unlocked().length+' / 16   ·   进度已保存在此浏览器':'浏览器限制存档，本次收藏仅在当前页保留',120,401,8,'#b4dace')
+}
+let pickOrigin='title',sceneBack=surface(W,H),cached=-1
+function choose(n,from){chosenLevel=n;pickOrigin=from;picking=who;menu('pick')}
+function pause(){if(mode==='play'||mode==='pause')menu(mode==='pause'?'play':'pause')}
+function toggleMute(){muted=!muted;volume();save();if(!muted)sfx('tap')}
+function draw(){
+ buttons=[];g.imageSmoothingEnabled=false
+ if(mode==='title'){
+  paint(worldCanvas,cover);g.drawImage(worldCanvas,0,0);coverUI()
+ }else if(mode==='play'||mode==='arrival'||mode==='pause'){
+  paint(worldCanvas,stage);g.drawImage(worldCanvas,0,0);hud()
+ }else{
+  if(cached!==who){paint(sceneBack,cover);cached=who}
+  g.drawImage(sceneBack,0,0);R(0,0,W,H,'#0b233add')
+  if(mode==='result')results()
+  if(mode==='pick')picker()
+  if(mode==='levels')selectLevel()
+  if(mode==='album')albumUI()
+  if(mode==='detail')detailUI()
+ }
+}
+function hit(fn){sfx('tap');fn();draw()}
+c.onpointerdown=e=>{
+ if(e.button!==0||!e.isPrimary)return
+ e.preventDefault();unlockAudio();c.focus({preventScroll:true})
+ let r=c.getBoundingClientRect(),a=(e.clientX-r.left)*240/r.width,b=(e.clientY-r.top)*416/r.height
+ focus=-1
+ for(let i=buttons.length-1;i>=0;i--){
+  let q=buttons[i]
+  if(a>=q.x&&a<q.x+q.w&&b>=q.y&&b<q.y+q.h){hit(q.fn);return}
+ }
+ if(mode==='play')act()
+}
+function back(){
+ if(mode==='play'||mode==='pause')pause()
+ else if(mode==='album')menu(albumOrigin)
+ else if(mode==='detail')menu('album')
+ else if(mode==='pick')menu(pickOrigin)
+ else if(mode!=='arrival')menu('title')
+}
+function primary(){
+ if(mode==='play'){act();return}
+ if(mode==='arrival')return
+ if(focus>=0&&buttons[focus]?.key){hit(buttons[focus].fn);return}
+ if(mode==='title')choose(0,'title')
+ else if(mode==='pick')start(chosenLevel)
+ else if(mode==='levels')choose(max(0,min(2,book.filter(b=>b.clear).length)),'levels')
+ else if(mode==='pause')pause()
+ else if(mode==='result')start((level+1)%3)
+ else if(mode==='album')detail(albumPage*4)
+ else if(mode==='detail')pageCard(1)
+}
+window.addEventListener('keydown',e=>{
+ let k=e.code
+ if(!['KeyM','KeyP','KeyR','Escape','Space','ArrowUp','KeyW','Enter','ArrowDown','ArrowRight','ArrowLeft','Tab','Digit1','Digit2','Digit3'].includes(k))return
+ e.preventDefault();if(e.repeat)return;unlockAudio()
+ if(k==='KeyM')toggleMute()
+ else if(k==='KeyP')pause()
+ else if(k==='Escape')back()
+ else if(k==='KeyR'&&['pause','play','result'].includes(mode))start(level)
+ else if(k.startsWith('Digit')&&mode==='pick'){picking=Number(k.at(-1))-1;focus=-1}
+ else if(mode==='pick'&&k.startsWith('Arrow')){picking=mod(picking+(['ArrowUp','ArrowLeft'].includes(k)?-1:1),3);focus=-1;sfx('tap')}
+ else if(mode==='detail'&&(k==='ArrowLeft'||k==='ArrowRight'))pageCard(k==='ArrowLeft'?-1:1)
+ else if(mode==='album'&&(k==='ArrowLeft'||k==='ArrowRight')){albumPage=mod(albumPage+(k==='ArrowLeft'?-1:1),4);focus=-1}
+ else if(['Space','KeyW','Enter'].includes(k)||k==='ArrowUp'&&mode==='play')primary()
+ else if((k.startsWith('Arrow')||k==='Tab')&&mode!=='play'&&mode!=='arrival'){
+  let stepBy=k==='ArrowUp'||k==='ArrowLeft'||e.shiftKey?-1:1
+  let ids=buttons.map((q,i)=>q.key?i:-1).filter(i=>i>=0)
+  if(ids.length)focus=ids[focus<0?stepBy<0?ids.length-1:0:mod(ids.indexOf(focus)+stepBy,ids.length)]
+  sfx('tap')
+ }
+ draw()
+})
+let last=0,acc=0,lastPaint=0
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden&&mode==='play')pause()
+ volume();last=0;lastPaint=0
+})
 function frame(now){
+ if(!last)last=now
  acc+=min(.08,(now-last)/1000);last=now
- while(acc>=1/120){step(1/120);acc-=1/120}
- draw();requestAnimationFrame(frame)
+ while(acc>=dt){step(dt);acc-=dt}
+ pump()
+ const fps=mode==='play'||mode==='arrival'?60:mode==='pause'?5:30
+ if(now-lastPaint>=1000/fps-.9){draw();lastPaint=now}
+ requestAnimationFrame(frame)
 }
-requestAnimationFrame(frame)
+g.scale(4,4);draw();requestAnimationFrame(frame)
 </script>
+</body>
 </html>
